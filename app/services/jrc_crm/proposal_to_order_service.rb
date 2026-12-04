@@ -9,9 +9,15 @@ module JrcCrm
     end
 
     def call
-      # All entry points (top-level proposal_id, wizard and proposal action) use
-      # this source-row lock. No paid/accepted values are recalculated in place.
-      @proposal.with_lock do
+      @created = false
+      # Serialize conversions across the whole revision family, not just one
+      # version. Accepted order snapshots remain immutable.
+      history = JrcCrm::ProposalVersionHistory.new(@proposal)
+      history.root.with_lock do
+        @proposal.reload
+        version_ids = history.ids
+        latest = @proposal.account.jrc_crm_proposals.where(id: version_ids).order(version_number: :desc, id: :desc).first!
+        raise CommercialFinancials::InvalidTerms, 'Utilize a versão atual da proposta para consultar ou gerar o pedido.' if latest.id != @proposal.id
         raise CommercialFinancials::InvalidTerms, 'A proposta precisa estar aceita' unless @proposal.accepted?
         raise CommercialFinancials::InvalidTerms, 'A proposta precisa ter um cliente vinculado' unless @proposal.customer_contact
         unless @proposal.sent_at && @proposal.accepted_at
@@ -23,13 +29,13 @@ module JrcCrm
         end
 
         JrcApprovals::CommercialGate.check!(resource: @proposal, user: @actor, key: 'crm.proposal_convert')
-        existing = @proposal.sales_orders.where.not(status: 'canceled').order(:id).first
-        next existing if existing
+        existing = existing_order_for(version_ids)
+        next reuse_order(existing) if existing
 
         if @proposal.account.jrc_crm_audit_events.where(event_type: 'order_deletion_executed', to_value: 'deleted')
-                    .where("metadata ->> 'proposal_id' = ?", @proposal.id.to_s).exists?
+                    .where("metadata ->> 'proposal_id' IN (?)", version_ids.map(&:to_s)).exists?
           raise CommercialFinancials::InvalidTerms,
-                'O pedido desta proposta foi excluído administrativamente. Crie uma nova versão para gerar outro pedido.'
+                'O pedido desta proposta foi excluído administrativamente. Revise o histórico antes de continuar.'
         end
 
         terms = @proposal.financial_summary
@@ -61,6 +67,36 @@ module JrcCrm
     end
 
     private
+
+    def existing_order_for(version_ids)
+      orders = @proposal.account.jrc_crm_sales_orders.where(proposal_id: version_ids)
+      active = orders.where.not(status: 'canceled').order(:id).limit(2).to_a
+      if active.size > 1
+        raise CommercialFinancials::InvalidTerms, 'Esta proposta já possui mais de um pedido no histórico. Revise os vínculos existentes.'
+      end
+
+      if active.empty? && version_ids.size > 1 && orders.exists?
+        raise CommercialFinancials::InvalidTerms, 'O pedido desta proposta está cancelado. Revise o pedido existente antes de continuar.'
+      end
+
+      active.first
+    end
+
+    def reuse_order(order)
+      if order.contact_id != @proposal.customer_contact.id || order.deal_id != @proposal.deal_id
+        raise CommercialFinancials::InvalidTerms, 'O pedido existente pertence ao cliente ou negócio anterior. Revise o vínculo comercial.'
+      end
+
+      if order.proposal_id != @proposal.id
+        @proposal.events.find_or_create_by!(event_type: 'order_reused') do |event|
+          event.account_id = @proposal.account_id
+          event.user = @actor
+          event.description = 'Revisão vinculada ao pedido existente, sem gerar outro pedido'
+          event.metadata = { sales_order_id: order.id, source_proposal_id: order.proposal_id }
+        end
+      end
+      order
+    end
 
     def order_origin
       return 'renewal' if @proposal.relationship_origin['source_contract_id'].present?

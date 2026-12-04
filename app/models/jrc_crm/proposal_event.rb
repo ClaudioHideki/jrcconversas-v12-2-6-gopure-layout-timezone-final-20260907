@@ -36,7 +36,7 @@ module JrcCrm
     
     VALID_TYPES = %w[
       created updated approval_requested approval_updated approved sent viewed accepted rejected expired canceled revoked duplicated
-      item_added item_removed pdf_generated document_archived document_unavailable historical_resent version_created
+      item_added item_removed pdf_generated document_archived document_unavailable historical_resent version_created order_reused
     ].freeze
     validates :event_type, inclusion: { in: VALID_TYPES }
     before_validation do

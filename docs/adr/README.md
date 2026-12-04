@@ -7,6 +7,8 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 
 ## Decisões deste bootstrap
 
+- [0015 — Proposta única com revisões](0015-proposta-unica-com-revisoes.md).
+
 - [0001-governanca-operacional-init](0001-governanca-operacional-init.md): adoção do INIT solicitado pelo usuário.
 
 - [0002-respostas-rapidas-contextuais](0002-respostas-rapidas-contextuais.md): evolução do catálogo nativo de respostas rápidas com arquivos, contexto e idempotência persistente.

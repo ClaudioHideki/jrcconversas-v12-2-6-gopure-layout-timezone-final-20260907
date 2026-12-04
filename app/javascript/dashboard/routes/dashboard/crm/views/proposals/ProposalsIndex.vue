@@ -785,11 +785,13 @@ const duplicateProposal = async () => {
     const { data } = await proposalsAPI.duplicate(selectedProposal.value.id);
     await refresh();
     await openProposal(data);
-    useAlert('Nova versão criada como rascunho.');
+    useAlert(
+      'Revisão criada como rascunho. O histórico e o fluxo de aprovação foram preservados.'
+    );
   } catch (requestError) {
     useAlert(
       requestError.response?.data?.errors?.join(', ') ||
-        'Não foi possível duplicar a proposta.'
+        'Não foi possível revisar a proposta.'
     );
   } finally {
     actionWorking.value = '';
@@ -959,7 +961,11 @@ const convertProposalToOrder = async () => {
     const { data } = await proposalsAPI.convertToOrder(
       selectedProposal.value.id
     );
-    useAlert(`Pedido ${data.order_number || data.id} criado com sucesso.`);
+    useAlert(
+      data.created === false
+        ? `Pedido ${data.order_number || data.id} já vinculado à proposta. Nenhum novo pedido foi criado.`
+        : `Pedido ${data.order_number || data.id} criado com sucesso.`
+    );
     router.push({
       name: 'crm_orders',
       params: { accountId: route.params.accountId },

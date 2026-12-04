@@ -152,10 +152,13 @@ RSpec.describe 'CRM proposal versions and historical delivery', type: :request d
     expect(response.parsed_body.first['events'].map { |event| event['type'] }).to include('version_created', 'sent')
   end
 
-  it 'allocates monotonically increasing versions even when the same ancestor is revised twice' do
+  it 'rejects another revision of a stale ancestor and increments from the current version' do
     post "#{url}/duplicate", headers: headers, as: :json
     expect(response).to have_http_status(:created), response.body
+    current_id = response.parsed_body.fetch('id')
     post "#{url}/duplicate", headers: headers, as: :json
+    expect(response).to have_http_status(:unprocessable_entity), response.body
+    post "/api/v1/accounts/#{account.id}/crm/proposals/#{current_id}/duplicate", headers: headers, as: :json
     expect(response).to have_http_status(:created), response.body
     expect(response.parsed_body['version_number']).to eq(3)
     get "#{url}/version_history", headers: headers

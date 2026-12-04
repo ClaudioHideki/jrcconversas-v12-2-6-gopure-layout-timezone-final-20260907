@@ -17,9 +17,14 @@ class JrcCrm::ProposalRevisionService
     history = JrcCrm::ProposalVersionHistory.new(@proposal)
     history.root.with_lock do
       @proposal.reload
-      number = @proposal.account.jrc_crm_proposals.where(id: history.ids).maximum(:version_number).to_i + 1
+      latest = @proposal.account.jrc_crm_proposals.where(id: history.ids).order(version_number: :desc, id: :desc).first!
+      if latest.id != @proposal.id
+        raise ArgumentError, 'Já existe uma revisão mais recente desta proposta. Abra a versão atual na lista para continuar.'
+      end
+
+      number = latest.version_number.to_i + 1
       preserve_source_document
-      revised = copy_document(number)
+      revised = copy_document(number, history.root.title)
       record_lineage(revised)
       revised.reload
     end
@@ -37,10 +42,10 @@ class JrcCrm::ProposalRevisionService
     end
   end
 
-  def copy_document(number)
+  def copy_document(number, title)
     revised = @proposal.dup
     revised.assign_attributes(RESET_ATTRIBUTES.merge(version_number: number, owner_id: @actor.id,
-                                                     title: "#{@proposal.title} - Versão #{number}", down_payment_cents: 0))
+                                                     title: title, down_payment_cents: 0))
     revised.save!
     if JrcCrm::ProposalProfile.gopure?(revised.account, unit: revised.business_unit)
       revised.update!(approval_status: 'pending', commercial_approval_status: 'pending',

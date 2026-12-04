@@ -13,7 +13,7 @@ module Api
           around_action :lock_proposal_mutation, only: %i[update destroy request_approval approve accept reject cancel send_proposal]
 
           def index
-            proposals = visible_to_current_user(crm_scope.jrc_crm_proposals)
+            proposals = JrcCrm::ProposalVersionHistory.current(visible_to_current_user(crm_scope.jrc_crm_proposals))
             proposals = proposals.where(deal_id: params[:deal_id]) if params[:deal_id].present?
             proposals = proposals.where(status: params[:status]) if params[:status].present?
             proposals = proposals.where(owner_id: params[:owner_id]) if params[:owner_id].present?
@@ -289,8 +289,10 @@ module Api
           end
 
           def convert_to_order
-            order = JrcCrm::ProposalToOrderService.new(proposal: @proposal, actor: Current.user).call
-            render json: { id: order.id, order_number: order.order_number, status: order.status, total_cents: order.total_cents }, status: :created
+            service = JrcCrm::ProposalToOrderService.new(proposal: @proposal, actor: Current.user)
+            order = service.call
+            render json: { id: order.id, order_number: order.order_number, status: order.status,
+                           total_cents: order.total_cents, created: service.created }, status: :created
           rescue JrcApprovals::Error => e
             render json: { error: e.code, code: e.code }, status: :conflict
           rescue StandardError => e
