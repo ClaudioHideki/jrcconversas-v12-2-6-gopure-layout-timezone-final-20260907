@@ -63,6 +63,7 @@ const isHistorical = computed(() =>
 );
 const showResend = ref(false);
 const historicalUrl = ref('');
+const manualCopyFallback = ref('');
 const showHistory = ref(false);
 const historyVersions = ref([]);
 const historyLoading = ref(false);
@@ -248,7 +249,14 @@ const proposalProgress = computed(() => {
       complete: approvalComplete,
       icon: 'i-lucide-shield-check',
     },
-    { label: 'Enviada', complete: wasSent, icon: 'i-lucide-send' },
+    {
+      label:
+        proposal.last_sent_channel === 'manual_link'
+          ? t('CRM.MANUAL_LINK.READY')
+          : 'Enviada',
+      complete: wasSent,
+      icon: 'i-lucide-send',
+    },
     { label: 'Visualizada', complete: wasViewed, icon: 'i-lucide-eye' },
     { label: 'Aceita', complete: wasAccepted, icon: 'i-lucide-badge-check' },
   ];
@@ -351,6 +359,7 @@ const detailDraft = useFormDraft(
   }
 );
 const openProposal = async proposal => {
+  manualCopyFallback.value = '';
   showResend.value = false;
   historicalUrl.value = '';
   showHistory.value = false;
@@ -750,23 +759,37 @@ const downloadPdf = async (proposal = selectedProposal.value) => {
 };
 
 const copyPublicLink = async () => {
-  const url = publicProposalUrl(selectedProposal.value);
-  if (!url) {
-    useAlert('Não foi possível gerar o link público da proposta.');
+  if (!selectedProposal.value || actionWorking.value) return;
+  if (
+    hasUnsavedChanges.value ||
+    hasPendingItem.value ||
+    itemUpdateFailed.value
+  ) {
+    useAlert(t('CRM.PROPOSAL_PDF.UNSAVED'));
     return;
   }
-
+  actionWorking.value = 'manual_link';
+  manualCopyFallback.value = '';
   try {
-    await navigator.clipboard.writeText(url);
-    useAlert('Link público copiado.');
-  } catch {
-    const input = document.createElement('textarea');
-    input.value = url;
-    document.body.appendChild(input);
-    input.select();
-    document.execCommand('copy');
-    input.remove();
-    useAlert('Link público copiado.');
+    const { data } = await proposalsAPI.prepareManualLink(
+      selectedProposal.value.id
+    );
+    await applyProposalResponse(data);
+    const url = publicProposalUrl(data);
+    try {
+      await navigator.clipboard.writeText(url);
+      useAlert(t('CRM.MANUAL_LINK.COPIED'));
+    } catch {
+      manualCopyFallback.value = url;
+      useAlert(t('CRM.MANUAL_LINK.COPY_FALLBACK'));
+    }
+  } catch (requestError) {
+    useAlert(
+      requestError.response?.data?.errors?.join(', ') ||
+        t('CRM.MANUAL_LINK.ERROR')
+    );
+  } finally {
+    actionWorking.value = '';
   }
 };
 
@@ -1548,10 +1571,22 @@ onMounted(async () => {
               <button
                 v-if="!isHistorical"
                 type="button"
-                class="rounded-xl bg-n-teal-9 px-3 py-2 text-sm font-semibold text-white shadow-sm"
+                class="rounded-xl bg-n-teal-9 px-3 py-2 text-sm font-semibold text-white shadow-sm disabled:opacity-50"
+                :disabled="
+                  Boolean(actionWorking) ||
+                  Boolean(sendingChannel) ||
+                  saving ||
+                  itemSaving ||
+                  loadingDetails
+                "
                 @click="copyPublicLink"
               >
-                <i class="i-lucide-link mr-1" /> Copiar link
+                <i class="i-lucide-link mr-1" />
+                {{
+                  actionWorking === 'manual_link'
+                    ? t('CRM.MANUAL_LINK.PREPARING')
+                    : t('CRM.MANUAL_LINK.COPY')
+                }}
               </button>
               <button
                 v-if="!selectedProposal.locked || approvalPending"
@@ -1646,6 +1681,18 @@ onMounted(async () => {
           </div>
         </div>
 
+        <label
+          v-if="manualCopyFallback"
+          class="shrink-0 bg-n-blue-2 px-5 py-3 text-sm text-n-slate-12"
+        >
+          {{ t('CRM.MANUAL_LINK.COPY_FALLBACK') }}
+          <input
+            :value="manualCopyFallback"
+            readonly
+            class="mt-2 w-full rounded-lg border border-n-weak bg-n-solid-2 p-2"
+            @focus="$event.target.select()"
+          />
+        </label>
         <p
           v-if="hasUnsavedChanges || hasPendingItem || itemUpdateFailed"
           role="status"

@@ -16,6 +16,7 @@
 
 
 
+
 - [ ] **CAMPANHAS-20261125:** Auditoria e correção de templates, mídia de exemplo, rastreamento Meta, janela IANA, catálogo e consentimentos. Checkpoints A–F registrados; 285 exemplos backend e 192 testes frontend, mais teste adicional de rótulo, aprovados; navegador sintético documentado. CI e candidata sem publicação em andamento. Homologação real depende de autorização específica. Ver [evidências](docs/qa/jrc-campanhas-20261125.md).
 
 Nenhuma execução funcional é iniciada por este bootstrap. As frentes já em andamento permanecem nos planos/checkpoints existentes.
@@ -28,6 +29,8 @@ Nenhuma execução funcional é iniciada por este bootstrap. As frentes já em a
 - [ ] **OPS-02:** Reconciliar correções genéricas do LAB2 preservando layout e timezone específicos.
 
 ## Concluído (Done)
+
+- [x] **PROPOSTAS-LINK-MANUAL-20261210:** Copiar link libera o aceite após aprovações e arquiva o documento, sem criar mensagens. 119 exemplos backend, 43 testes frontend e build aprovados localmente; serviço final novamente validado em 13 exemplos e RuboCop. Campanhas intactas; sem publicação/deploy. [QA](docs/qa/gopure-propostas-link-manual-20261210.md).
 
 - [x] **PROPOSTAS-REVISAO-20261204:** Uma linha por proposta, histórico preservado, aprovações existentes mantidas e reutilização do pedido entre versões. 111 exemplos backend, 39 testes frontend e build aprovados localmente. Campanhas intactas; sem publicação/deploy. [QA](docs/qa/gopure-propostas-revisao-unica-20261204.md).
 

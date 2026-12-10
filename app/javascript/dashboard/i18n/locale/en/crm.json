@@ -1,5 +1,13 @@
 {
   "CRM": {
+    "MANUAL_LINK": {
+      "READY": "Link liberado",
+      "COPY": "Copiar link",
+      "PREPARING": "Liberando link…",
+      "COPIED": "Link liberado e copiado. Envie manualmente ao cliente para o aceite.",
+      "COPY_FALLBACK": "Link liberado. Copie o endereço abaixo e envie manualmente ao cliente.",
+      "ERROR": "Não foi possível liberar o link. Confira as aprovações e a validade da proposta."
+    },
     "FINANCIAL_LABELS": {
       "TOTAL_PROPOSAL": "Valor total da proposta",
       "FIRST_PERIOD": "Total no primeiro mês"

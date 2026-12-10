@@ -668,6 +668,7 @@ Rails.application.routes.draw do
                 post :send_proposal
                 get :version_history
                 post :prepare_historical
+                post :prepare_manual_link
                 post :duplicate
                 post :request_approval
                 post :approve

@@ -6,7 +6,7 @@ module Api
           include JrcCrm::CorporateProposalParameters
           before_action :set_proposal, only: [
             :show, :update, :destroy, :send_proposal, :pdf, :accept, :reject,
-            :cancel, :duplicate, :version_history, :prepare_historical, :request_approval, :approve, :convert_to_order
+            :cancel, :duplicate, :version_history, :prepare_historical, :prepare_manual_link, :request_approval, :approve, :convert_to_order
           ]
           before_action :ensure_unlocked_proposal!, only: [:update, :destroy, :request_approval, :approve, :accept, :reject, :cancel]
 
@@ -106,6 +106,14 @@ module Api
             JrcCrm::ProposalDocumentArchive.new(@proposal, actor: Current.user).capture!
             render json: { public_url: JrcCrm::HistoricalProposalLink.url(@proposal, base_url: request.base_url) }
           rescue ArgumentError => e
+            render json: { errors: [e.message] }, status: :unprocessable_entity
+          end
+
+          def prepare_manual_link
+            authorize @proposal, :send_proposal?, policy_class: JrcCrm::ProposalPolicy
+            JrcCrm::ProposalManualLinkService.new(proposal: @proposal, actor: Current.user).call
+            render json: serialize(@proposal.reload)
+          rescue ActiveRecord::RecordInvalid, ArgumentError => e
             render json: { errors: [e.message] }, status: :unprocessable_entity
           end
 

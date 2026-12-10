@@ -7,6 +7,8 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 
 ## Decisões deste bootstrap
 
+- [0016 — Link de proposta para envio manual](0016-propostas-link-para-envio-manual.md).
+
 - [0015 — Proposta única com revisões](0015-proposta-unica-com-revisoes.md).
 
 - [0001-governanca-operacional-init](0001-governanca-operacional-init.md): adoção do INIT solicitado pelo usuário.

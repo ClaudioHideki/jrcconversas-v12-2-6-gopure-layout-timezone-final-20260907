@@ -21,6 +21,8 @@ proposalsAPI.versionHistory = id =>
   axios.get(`${proposalsAPI.url}/${id}/version_history`);
 proposalsAPI.prepareHistorical = id =>
   axios.post(`${proposalsAPI.url}/${id}/prepare_historical`);
+proposalsAPI.prepareManualLink = id =>
+  axios.post(`${proposalsAPI.url}/${id}/prepare_manual_link`);
 proposalsAPI.pdf = id =>
   axios.get(`${proposalsAPI.url}/${id}/pdf`, { responseType: 'blob' });
 proposalsAPI.pdfUrl = (id, download = false) =>

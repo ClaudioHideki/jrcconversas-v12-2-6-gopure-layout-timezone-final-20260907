@@ -45,6 +45,8 @@ module JrcCrm
         status: @proposal.status,
         status_display: if @proposal.approval_status == 'approved' && @proposal.draft?
                           'Aprovada internamente — pronta para envio'
+                        elsif @proposal.sent? && @proposal.last_sent_channel == 'manual_link'
+                          'Link liberado para envio manual'
                         else
                           STATUS_LABELS.fetch(@proposal.status, @proposal.status)
                         end,

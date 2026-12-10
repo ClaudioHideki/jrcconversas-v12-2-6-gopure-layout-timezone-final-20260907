@@ -18,6 +18,8 @@ Referência inicial: INIT solicitado pelo usuário em 2026-11-13. É uma trilha 
 
 ## Fase 3: Estabilização e manutenção
 
+- Liberação explícita de link para envio manual após aprovações, sem mensagem fictícia nem bypass de validade. [ADR 0016](docs/adr/0016-propostas-link-para-envio-manual.md).
+
 - Proposta única por linhagem na lista, histórico de revisões e proteção contra outro pedido na conversão. [ADR 0015](docs/adr/0015-proposta-unica-com-revisoes.md).
 
 - Atendimento: preservar URLs completas ao colar hyperlinks em canais sem marca link, mantendo campanhas intactas. [ADR 0014](docs/adr/0014-atendimento-colagem-links-completos.md).
