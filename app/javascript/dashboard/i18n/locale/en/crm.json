@@ -1,5 +1,12 @@
 {
   "CRM": {
+    "PROPOSAL_LAYOUT": {
+      "COMMERCIAL": "Conteúdo e condições comerciais",
+      "COMMERCIAL_HINT": "Responsável, conteúdo, pagamento, frete e validade",
+      "BILLING": "Empresa emissora e faturamento",
+      "BILLING_HINT": "Cliente, emissora, impostos e acompanhamento",
+      "TOGGLE": "Mostrar / ocultar detalhes"
+    },
     "MANUAL_LINK": {
       "READY": "Link liberado",
       "COPY": "Copiar link",

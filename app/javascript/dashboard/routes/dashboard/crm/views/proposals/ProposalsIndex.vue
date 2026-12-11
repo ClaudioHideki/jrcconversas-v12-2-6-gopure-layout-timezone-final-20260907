@@ -18,7 +18,6 @@ import CrmPageHeader from '../../components/shared/CrmPageHeader.vue';
 import CrmStatCard from '../../components/shared/CrmStatCard.vue';
 import ProposalRecipientDelivery from './ProposalRecipientDelivery.vue';
 import ProposalVersionActions from './ProposalVersionActions.vue';
-import CommercialGratuityFields from './CommercialGratuityFields.vue';
 import { formatCrmDate } from '../../utils/dateTime';
 
 const store = useStore();
@@ -1343,7 +1342,6 @@ onMounted(async () => {
             >
               {{ t('CRM.CREATION.ADD_ITEM') }}
             </button>
-            <CommercialGratuityFields v-model="itemForm.commercial_gratuity" />
             <div
               v-for="(item, index) in creationItems"
               :key="index"
@@ -1368,14 +1366,6 @@ onMounted(async () => {
               </button>
             </div>
           </fieldset>
-          <label class="block"
-            >Desconto geral<input
-              v-model="proposalDiscount"
-              type="number"
-              min="0"
-              step="0.01"
-              class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-          /></label>
           <label class="block"
             >Condição de pagamento<select
               v-model="proposalForm.payment_condition"
@@ -1808,24 +1798,6 @@ onMounted(async () => {
             class="rounded-2xl border border-n-weak bg-n-solid-2 p-5 shadow-sm xl:col-start-1 xl:row-start-2"
             @submit.prevent="saveCommercialData"
           >
-            <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h4 class="font-bold text-n-slate-12">
-                  Conteúdo e condições comerciais
-                </h4>
-                <p class="text-xs text-n-slate-10">
-                  Dados usados na visualização, no PDF, no envio e no aceite
-                  digital.
-                </p>
-              </div>
-              <button
-                :disabled="saving || selectedProposal.locked"
-                class="rounded-lg bg-n-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-              >
-                <i class="i-lucide-save mr-1" /> Salvar alterações
-              </button>
-            </div>
-
             <div
               v-if="selectedProposal.locked"
               class="mb-4 rounded-xl border border-n-amber-6 bg-n-amber-2 p-3 text-sm font-medium text-n-amber-11"
@@ -1836,466 +1808,522 @@ onMounted(async () => {
 
             <fieldset
               :disabled="selectedProposal.locked || itemSaving"
-              class="space-y-6 disabled:opacity-70"
+              class="space-y-3 disabled:opacity-70"
             >
-              <section>
-                <h5 class="mb-3 text-sm font-bold text-n-slate-12">
-                  Identificação e conteúdo
-                </h5>
-                <div class="grid gap-4 md:grid-cols-2">
-                  <label
-                    v-if="isAdmin"
-                    class="text-sm font-medium text-n-slate-11"
-                  >
-                    Responsável da proposta
-                    <select
-                      v-model="proposalForm.owner_id"
-                      class="mt-1 w-full rounded-lg border border-n-weak bg-n-solid-2 px-3 py-2"
+              <details
+                :key="'commercial:' + selectedProposal.id"
+                data-proposal-section="commercial"
+                class="group rounded-xl border border-n-weak"
+              >
+                <summary
+                  class="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-n-brand [&::-webkit-details-marker]:hidden"
+                >
+                  <span>
+                    <span class="block font-bold text-n-slate-12">{{
+                      t('CRM.PROPOSAL_LAYOUT.COMMERCIAL')
+                    }}</span>
+                    <span class="mt-1 block text-sm text-n-slate-11">{{
+                      t('CRM.PROPOSAL_LAYOUT.COMMERCIAL_HINT')
+                    }}</span>
+                  </span>
+                  <span class="shrink-0 text-sm font-semibold text-n-blue-11"
+                    >{{ t('CRM.PROPOSAL_LAYOUT.TOGGLE') }}
+                    <i
+                      class="i-lucide-chevron-down inline-block size-4"
+                      aria-hidden="true"
+                  /></span>
+                </summary>
+                <div class="border-t border-n-weak p-4">
+                  <div class="grid gap-4 md:grid-cols-2">
+                    <label
+                      v-if="isAdmin"
+                      class="text-sm font-medium text-n-slate-11"
                     >
-                      <option value="">Responsável atual</option>
-                      <option
-                        v-for="agent in agents"
-                        :key="agent.id"
-                        :value="agent.id"
+                      Responsável da proposta
+                      <select
+                        v-model="proposalForm.owner_id"
+                        class="mt-1 w-full rounded-lg border border-n-weak bg-n-solid-2 px-3 py-2"
                       >
-                        {{ agent.name || agent.email }}
-                      </option>
-                    </select>
-                  </label>
-                  <div
-                    class="rounded-xl border border-n-weak bg-n-alpha-2 p-3 text-sm"
-                  >
-                    <span
-                      class="block text-xs font-semibold uppercase text-n-slate-9"
-                      >Responsável salvo</span
+                        <option value="">Responsável atual</option>
+                        <option
+                          v-for="agent in agents"
+                          :key="agent.id"
+                          :value="agent.id"
+                        >
+                          {{ agent.name || agent.email }}
+                        </option>
+                      </select>
+                    </label>
+                    <div
+                      class="rounded-xl border border-n-weak bg-n-alpha-2 p-3 text-sm"
                     >
-                    <strong class="mt-1 block text-n-slate-12">{{
-                      selectedProposal.owner?.name || 'Não definido'
-                    }}</strong>
+                      <span
+                        class="block text-xs font-semibold uppercase text-n-slate-9"
+                        >Responsável salvo</span
+                      >
+                      <strong class="mt-1 block text-n-slate-12">{{
+                        selectedProposal.owner?.name || 'Não definido'
+                      }}</strong>
+                    </div>
+                    <label
+                      class="text-sm font-medium text-n-slate-11 md:col-span-2"
+                    >
+                      Título
+                      <input
+                        v-model="proposalForm.title"
+                        :disabled="selectedProposal.locked || itemSaving"
+                        required
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label
+                      class="text-sm font-medium text-n-slate-11 md:col-span-2"
+                    >
+                      Descrição da solução
+                      <textarea
+                        v-model="proposalForm.solution_description"
+                        :disabled="selectedProposal.locked || itemSaving"
+                        rows="4"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label
+                      v-if="!simpleCommercialTerms"
+                      class="flex items-center justify-between gap-3 rounded-xl border border-n-weak bg-n-alpha-2 p-3 text-sm font-medium text-n-slate-11 md:col-span-2"
+                    >
+                      <span
+                        ><strong class="block text-n-slate-12"
+                          >Sem mensalidade</strong
+                        ><span class="text-xs text-n-slate-9"
+                          >Quando marcado, a proposta não possui cobrança
+                          recorrente.</span
+                        ></span
+                      >
+                      <input
+                        v-model="withoutMonthlyFee"
+                        type="checkbox"
+                        class="size-5 accent-emerald-600"
+                      />
+                    </label>
+                    <label
+                      v-if="
+                        simpleCommercialTerms || proposalForm.has_monthly_fee
+                      "
+                      class="text-sm font-medium text-n-slate-11"
+                    >
+                      Mensalidade (R$)
+                      <input
+                        v-model="proposalForm.monthly"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        :readonly="selectedProposal.items_count > 0"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2 read-only:bg-n-alpha-2"
+                      />
+                      <span
+                        v-if="selectedProposal.items_count > 0"
+                        class="mt-1 block text-xs text-n-slate-9"
+                      >
+                        Calculada automaticamente pelos itens recorrentes.
+                      </span>
+                    </label>
+                    <label
+                      v-if="proposalForm.shipping_mode === 'separate'"
+                      class="text-sm font-medium text-n-slate-11"
+                    >
+                      Frete (R$)
+                      <input
+                        v-model="proposalForm.shipping"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Condição do frete
+                      <select
+                        v-model="proposalForm.shipping_mode"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      >
+                        <option value="not_applicable">Sem frete</option>
+                        <option value="included">Incluso</option>
+                        <option value="separate">Cobrado à parte</option>
+                      </select>
+                    </label>
+                    <label
+                      v-if="proposalForm.shipping_mode === 'separate'"
+                      class="flex items-center gap-2 rounded-xl border border-n-weak p-3 text-sm font-medium text-n-slate-11 md:col-span-2"
+                    >
+                      <input
+                        v-model="proposalForm.shipping_in_installments"
+                        type="checkbox"
+                        class="size-4 accent-n-brand"
+                      />
+                      Incluir o frete no valor parcelável
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Condição de pagamento
+                      <select
+                        v-model="proposalForm.payment_condition"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      >
+                        <option value="cash">À vista</option>
+                        <option value="down_payment_installments">
+                          Entrada + parcelas
+                        </option>
+                        <option value="installments">
+                          Parcelado sem entrada
+                        </option>
+                      </select>
+                    </label>
+                    <label
+                      v-if="
+                        proposalForm.payment_condition ===
+                        'down_payment_installments'
+                      "
+                      class="text-sm font-medium text-n-slate-11"
+                    >
+                      Entrada (R$)
+                      <input
+                        v-model="proposalForm.down_payment"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label
+                      v-if="proposalForm.payment_condition !== 'cash'"
+                      class="text-sm font-medium text-n-slate-11"
+                    >
+                      Quantidade de parcelas
+                      <input
+                        v-model.number="proposalForm.installments_count"
+                        type="number"
+                        min="1"
+                        max="60"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <div
+                      v-if="proposalForm.payment_condition !== 'cash'"
+                      class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm"
+                    >
+                      <span
+                        class="block text-xs font-semibold uppercase text-emerald-700"
+                        >Parcelamento calculado</span
+                      >
+                      <strong class="mt-1 block text-emerald-800">{{
+                        installmentPreview || 'Salve para calcular as parcelas'
+                      }}</strong>
+                    </div>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Implantação (R$)
+                      <input
+                        v-model="proposalForm.implementation"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        :readonly="selectedProposal.items_count > 0"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2 read-only:bg-n-alpha-2"
+                      />
+                      <span
+                        v-if="selectedProposal.items_count > 0"
+                        class="mt-1 block text-xs text-n-slate-9"
+                      >
+                        Calculada automaticamente pelos itens e setups.
+                      </span>
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Validade
+                      <input
+                        v-model="proposalForm.valid_until"
+                        :disabled="selectedProposal.locked || itemSaving"
+                        type="date"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label
+                      v-if="!simpleCommercialTerms"
+                      class="text-sm font-medium text-n-slate-11"
+                    >
+                      Vigência (meses)
+                      <input
+                        v-model.number="proposalForm.term_months"
+                        type="number"
+                        min="1"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label
+                      class="text-sm font-medium text-n-slate-11 md:col-span-2"
+                    >
+                      Observações comerciais
+                      <textarea
+                        v-model="proposalForm.commercial_notes"
+                        :disabled="selectedProposal.locked || itemSaving"
+                        rows="4"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label
+                      class="text-sm font-medium text-n-slate-11 md:col-span-2"
+                    >
+                      Próximos passos
+                      <textarea
+                        v-model="proposalForm.next_steps"
+                        :disabled="selectedProposal.locked || itemSaving"
+                        rows="5"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
                   </div>
-                  <label
-                    class="text-sm font-medium text-n-slate-11 md:col-span-2"
-                  >
-                    Título
-                    <input
-                      v-model="proposalForm.title"
-                      :disabled="selectedProposal.locked || itemSaving"
-                      required
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label
-                    class="text-sm font-medium text-n-slate-11 md:col-span-2"
-                  >
-                    Descrição da solução
-                    <textarea
-                      v-model="proposalForm.solution_description"
-                      :disabled="selectedProposal.locked || itemSaving"
-                      rows="4"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label
-                    v-if="!simpleCommercialTerms"
-                    class="flex items-center justify-between gap-3 rounded-xl border border-n-weak bg-n-alpha-2 p-3 text-sm font-medium text-n-slate-11 md:col-span-2"
-                  >
-                    <span
-                      ><strong class="block text-n-slate-12"
-                        >Sem mensalidade</strong
-                      ><span class="text-xs text-n-slate-9"
-                        >Quando marcado, a proposta não possui cobrança
-                        recorrente.</span
-                      ></span
-                    >
-                    <input
-                      v-model="withoutMonthlyFee"
-                      type="checkbox"
-                      class="size-5 accent-emerald-600"
-                    />
-                  </label>
-                  <label
-                    v-if="simpleCommercialTerms || proposalForm.has_monthly_fee"
-                    class="text-sm font-medium text-n-slate-11"
-                  >
-                    Mensalidade (R$)
-                    <input
-                      v-model="proposalForm.monthly"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      :readonly="selectedProposal.items_count > 0"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2 read-only:bg-n-alpha-2"
-                    />
-                    <span
-                      v-if="selectedProposal.items_count > 0"
-                      class="mt-1 block text-xs text-n-slate-9"
-                    >
-                      Calculada automaticamente pelos itens recorrentes.
-                    </span>
-                  </label>
-                  <label
-                    v-if="proposalForm.shipping_mode === 'separate'"
-                    class="text-sm font-medium text-n-slate-11"
-                  >
-                    Frete (R$)
-                    <input
-                      v-model="proposalForm.shipping"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Condição do frete
-                    <select
-                      v-model="proposalForm.shipping_mode"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    >
-                      <option value="not_applicable">Sem frete</option>
-                      <option value="included">Incluso</option>
-                      <option value="separate">Cobrado à parte</option>
-                    </select>
-                  </label>
-                  <label
-                    v-if="proposalForm.shipping_mode === 'separate'"
-                    class="flex items-center gap-2 rounded-xl border border-n-weak p-3 text-sm font-medium text-n-slate-11 md:col-span-2"
-                  >
-                    <input
-                      v-model="proposalForm.shipping_in_installments"
-                      type="checkbox"
-                      class="size-4 accent-n-brand"
-                    />
-                    Incluir o frete no valor parcelável
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Condição de pagamento
-                    <select
-                      v-model="proposalForm.payment_condition"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    >
-                      <option value="cash">À vista</option>
-                      <option value="down_payment_installments">
-                        Entrada + parcelas
-                      </option>
-                      <option value="installments">
-                        Parcelado sem entrada
-                      </option>
-                    </select>
-                  </label>
-                  <label
-                    v-if="
-                      proposalForm.payment_condition ===
-                      'down_payment_installments'
-                    "
-                    class="text-sm font-medium text-n-slate-11"
-                  >
-                    Entrada (R$)
-                    <input
-                      v-model="proposalForm.down_payment"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label
-                    v-if="proposalForm.payment_condition !== 'cash'"
-                    class="text-sm font-medium text-n-slate-11"
-                  >
-                    Quantidade de parcelas
-                    <input
-                      v-model.number="proposalForm.installments_count"
-                      type="number"
-                      min="1"
-                      max="60"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <div
-                    v-if="proposalForm.payment_condition !== 'cash'"
-                    class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm"
-                  >
-                    <span
-                      class="block text-xs font-semibold uppercase text-emerald-700"
-                      >Parcelamento calculado</span
-                    >
-                    <strong class="mt-1 block text-emerald-800">{{
-                      installmentPreview || 'Salve para calcular as parcelas'
-                    }}</strong>
-                  </div>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Implantação (R$)
-                    <input
-                      v-model="proposalForm.implementation"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      :readonly="selectedProposal.items_count > 0"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2 read-only:bg-n-alpha-2"
-                    />
-                    <span
-                      v-if="selectedProposal.items_count > 0"
-                      class="mt-1 block text-xs text-n-slate-9"
-                    >
-                      Calculada automaticamente pelos itens e setups.
-                    </span>
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Validade
-                    <input
-                      v-model="proposalForm.valid_until"
-                      :disabled="selectedProposal.locked || itemSaving"
-                      type="date"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label
-                    v-if="!simpleCommercialTerms"
-                    class="text-sm font-medium text-n-slate-11"
-                  >
-                    Vigência (meses)
-                    <input
-                      v-model.number="proposalForm.term_months"
-                      type="number"
-                      min="1"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label
-                    class="text-sm font-medium text-n-slate-11 md:col-span-2"
-                  >
-                    Observações comerciais
-                    <textarea
-                      v-model="proposalForm.commercial_notes"
-                      :disabled="selectedProposal.locked || itemSaving"
-                      rows="4"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label
-                    class="text-sm font-medium text-n-slate-11 md:col-span-2"
-                  >
-                    Próximos passos
-                    <textarea
-                      v-model="proposalForm.next_steps"
-                      :disabled="selectedProposal.locked || itemSaving"
-                      rows="5"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
                 </div>
-              </section>
+              </details>
 
-              <section class="border-t border-n-weak pt-5">
-                <h5 class="mb-3 text-sm font-bold text-n-slate-12">
-                  Empresa emissora e faturamento
-                </h5>
-                <div
-                  v-if="hasCustomerMaster"
-                  class="mb-4 grid gap-4 md:grid-cols-2"
+              <details
+                :key="'billing:' + selectedProposal.id"
+                data-proposal-section="billing"
+                class="group rounded-xl border border-n-weak"
+              >
+                <summary
+                  class="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-n-brand [&::-webkit-details-marker]:hidden"
                 >
-                  <div>
-                    <span class="text-sm font-medium text-n-slate-11">{{
-                      t('CRM.CREATION.CUSTOMER_COMPANY')
+                  <span>
+                    <span class="block font-bold text-n-slate-12">{{
+                      t('CRM.PROPOSAL_LAYOUT.BILLING')
                     }}</span>
-                    <CompanyPicker
-                      v-model="proposalForm.company_id"
-                      :disabled="!canChangeParties || saving"
-                      @selected="proposalForm.contact_id = null"
-                    />
-                  </div>
-                  <div>
-                    <span class="text-sm font-medium text-n-slate-11">{{
-                      t('CRM.CREATION.CONTACT')
+                    <span class="mt-1 block text-sm text-n-slate-11">{{
+                      t('CRM.PROPOSAL_LAYOUT.BILLING_HINT')
                     }}</span>
-                    <ContactPicker
-                      v-model="proposalForm.contact_id"
-                      :company-id="proposalForm.company_id"
-                      :disabled="!canChangeParties || saving"
-                    />
+                  </span>
+                  <span class="shrink-0 text-sm font-semibold text-n-blue-11"
+                    >{{ t('CRM.PROPOSAL_LAYOUT.TOGGLE') }}
+                    <i
+                      class="i-lucide-chevron-down inline-block size-4"
+                      aria-hidden="true"
+                  /></span>
+                </summary>
+                <div class="border-t border-n-weak p-4">
+                  <div
+                    v-if="hasCustomerMaster"
+                    class="mb-4 grid gap-4 md:grid-cols-2"
+                  >
+                    <div>
+                      <span class="text-sm font-medium text-n-slate-11">{{
+                        t('CRM.CREATION.CUSTOMER_COMPANY')
+                      }}</span>
+                      <CompanyPicker
+                        v-model="proposalForm.company_id"
+                        :disabled="!canChangeParties || saving"
+                        @selected="proposalForm.contact_id = null"
+                      />
+                    </div>
+                    <div>
+                      <span class="text-sm font-medium text-n-slate-11">{{
+                        t('CRM.CREATION.CONTACT')
+                      }}</span>
+                      <ContactPicker
+                        v-model="proposalForm.contact_id"
+                        :company-id="proposalForm.company_id"
+                        :disabled="!canChangeParties || saving"
+                      />
+                    </div>
+                    <p class="text-xs text-n-slate-11 md:col-span-2">
+                      {{ t('CRM.CREATION.PARTIES_HELP') }}
+                    </p>
                   </div>
-                  <p class="text-xs text-n-slate-11 md:col-span-2">
-                    {{ t('CRM.CREATION.PARTIES_HELP') }}
-                  </p>
-                </div>
-                <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  <label class="text-sm font-medium text-n-slate-11">
-                    {{ t('CRM.CREATION.ISSUER_COMPANY') }}
-                    <select
-                      v-if="operatingUnits.some(unit => unit.company_id)"
-                      v-model="proposalForm.business_unit_id"
-                      :disabled="!canChangeParties || saving"
-                      class="mt-1 w-full rounded-lg border border-n-weak bg-n-solid-2 px-3 py-2"
-                      @change="selectIssuer"
-                    >
-                      <option :value="null" disabled>
-                        {{ t('CRM.CREATION.SELECT_ISSUER') }}
-                      </option>
-                      <option
-                        v-for="unit in operatingUnits.filter(
-                          item => item.company_id
-                        )"
-                        :key="unit.id"
-                        :value="unit.id"
+                  <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    <label class="text-sm font-medium text-n-slate-11">
+                      {{ t('CRM.CREATION.ISSUER_COMPANY') }}
+                      <select
+                        v-if="operatingUnits.some(unit => unit.company_id)"
+                        v-model="proposalForm.business_unit_id"
+                        :disabled="!canChangeParties || saving"
+                        class="mt-1 w-full rounded-lg border border-n-weak bg-n-solid-2 px-3 py-2"
+                        @change="selectIssuer"
                       >
-                        {{ unit.name }}
-                      </option>
-                    </select>
-                    <input
-                      v-else
-                      v-model="proposalForm.issuer_company_name"
-                      :disabled="
-                        !!selectedProposal.issuer_company_id ||
-                        selectedProposal.locked
-                      "
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    CNPJ da emissora
-                    <input
-                      v-model="proposalForm.issuer_tax_id"
-                      :disabled="
-                        !!selectedProposal.issuer_company_id ||
-                        !!proposalForm.business_unit_id ||
-                        selectedProposal.locked
-                      "
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                      placeholder="00.000.000/0000-00"
-                    />
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Unidade JRC
-                    <input
-                      v-model="proposalForm.issuer_unit"
-                      :disabled="
-                        !!selectedProposal.issuer_company_id ||
-                        !!proposalForm.business_unit_id ||
-                        selectedProposal.locked
-                      "
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Forma de pagamento
-                    <select
-                      v-model="proposalForm.payment_method"
-                      class="mt-1 w-full rounded-lg border border-n-weak bg-n-solid-2 px-3 py-2"
+                        <option :value="null" disabled>
+                          {{ t('CRM.CREATION.SELECT_ISSUER') }}
+                        </option>
+                        <option
+                          v-for="unit in operatingUnits.filter(
+                            item => item.company_id
+                          )"
+                          :key="unit.id"
+                          :value="unit.id"
+                        >
+                          {{ unit.name }}
+                        </option>
+                      </select>
+                      <input
+                        v-else
+                        v-model="proposalForm.issuer_company_name"
+                        :disabled="
+                          !!selectedProposal.issuer_company_id ||
+                          selectedProposal.locked
+                        "
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      CNPJ da emissora
+                      <input
+                        v-model="proposalForm.issuer_tax_id"
+                        :disabled="
+                          !!selectedProposal.issuer_company_id ||
+                          !!proposalForm.business_unit_id ||
+                          selectedProposal.locked
+                        "
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                        placeholder="00.000.000/0000-00"
+                      />
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Unidade JRC
+                      <input
+                        v-model="proposalForm.issuer_unit"
+                        :disabled="
+                          !!selectedProposal.issuer_company_id ||
+                          !!proposalForm.business_unit_id ||
+                          selectedProposal.locked
+                        "
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Forma de pagamento
+                      <select
+                        v-model="proposalForm.payment_method"
+                        class="mt-1 w-full rounded-lg border border-n-weak bg-n-solid-2 px-3 py-2"
+                      >
+                        <option value="">Definir depois</option>
+                        <option value="boleto">Boleto</option>
+                        <option value="pix">PIX</option>
+                        <option value="transferencia">Transferência</option>
+                        <option value="cartao">Cartão</option>
+                      </select>
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Dia do vencimento
+                      <input
+                        v-model.number="proposalForm.billing_day"
+                        type="number"
+                        min="1"
+                        max="31"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Primeiro faturamento após (dias)
+                      <input
+                        v-model.number="proposalForm.first_billing_days"
+                        type="number"
+                        min="0"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                    <label class="text-sm font-medium text-n-slate-11">
+                      Índice de reajuste anual
+                      <input
+                        v-model="proposalForm.annual_adjustment_index"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                        placeholder="IPCA"
+                      />
+                    </label>
+                    <label
+                      v-if="!simpleCommercialTerms"
+                      class="text-sm font-medium text-n-slate-11"
                     >
-                      <option value="">Definir depois</option>
-                      <option value="boleto">Boleto</option>
-                      <option value="pix">PIX</option>
-                      <option value="transferencia">Transferência</option>
-                      <option value="cartao">Cartão</option>
-                    </select>
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Dia do vencimento
+                      Renovação
+                      <select
+                        v-model="proposalForm.renewal_type"
+                        class="mt-1 w-full rounded-lg border border-n-weak bg-n-solid-2 px-3 py-2"
+                      >
+                        <option value="automatic">Automática</option>
+                        <option value="manual">Manual</option>
+                        <option value="none">Sem renovação</option>
+                      </select>
+                    </label>
+                    <label
+                      v-if="!simpleCommercialTerms"
+                      class="text-sm font-medium text-n-slate-11"
+                    >
+                      Multa de cancelamento (%)
+                      <input
+                        v-model.number="
+                          proposalForm.cancellation_penalty_percent
+                        "
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.01"
+                        class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      />
+                    </label>
+                  </div>
+                  <div class="mt-4 grid gap-3 sm:grid-cols-2">
+                    <label
+                      class="flex items-center justify-between gap-3 rounded-xl border border-n-weak p-3"
+                    >
+                      <span>
+                        <span
+                          class="block text-sm font-semibold text-n-slate-12"
+                          >Impostos inclusos</span
+                        >
+                        <span class="text-xs text-n-slate-10"
+                          >Indica como os valores serão apresentados.</span
+                        >
+                      </span>
+                      <input
+                        v-model="proposalForm.taxes_included"
+                        type="checkbox"
+                        class="size-5 accent-n-teal-9"
+                      />
+                    </label>
+                    <label
+                      class="flex items-center justify-between gap-3 rounded-xl border border-n-weak p-3"
+                    >
+                      <span>
+                        <span
+                          class="block text-sm font-semibold text-n-slate-12"
+                          >Acompanhamento automático</span
+                        >
+                        <span class="text-xs text-n-slate-10"
+                          >Registrar lembrete após o envio.</span
+                        >
+                      </span>
+                      <input
+                        v-model="proposalForm.follow_up_enabled"
+                        type="checkbox"
+                        class="size-5 accent-n-iris-9"
+                      />
+                    </label>
+                  </div>
+                  <label
+                    v-if="proposalForm.follow_up_enabled"
+                    class="mt-4 block text-sm font-medium text-n-slate-11"
+                  >
+                    Acompanhamento após (dias)
                     <input
-                      v-model.number="proposalForm.billing_day"
-                      type="number"
-                      min="1"
-                      max="31"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Primeiro faturamento após (dias)
-                    <input
-                      v-model.number="proposalForm.first_billing_days"
+                      v-model.number="proposalForm.follow_up_days"
                       type="number"
                       min="0"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                    />
-                  </label>
-                  <label class="text-sm font-medium text-n-slate-11">
-                    Índice de reajuste anual
-                    <input
-                      v-model="proposalForm.annual_adjustment_index"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
-                      placeholder="IPCA"
-                    />
-                  </label>
-                  <label
-                    v-if="!simpleCommercialTerms"
-                    class="text-sm font-medium text-n-slate-11"
-                  >
-                    Renovação
-                    <select
-                      v-model="proposalForm.renewal_type"
-                      class="mt-1 w-full rounded-lg border border-n-weak bg-n-solid-2 px-3 py-2"
-                    >
-                      <option value="automatic">Automática</option>
-                      <option value="manual">Manual</option>
-                      <option value="none">Sem renovação</option>
-                    </select>
-                  </label>
-                  <label
-                    v-if="!simpleCommercialTerms"
-                    class="text-sm font-medium text-n-slate-11"
-                  >
-                    Multa de cancelamento (%)
-                    <input
-                      v-model.number="proposalForm.cancellation_penalty_percent"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      class="mt-1 w-full rounded-lg border border-n-weak px-3 py-2"
+                      class="mt-1 w-full max-w-xs rounded-lg border border-n-weak px-3 py-2"
                     />
                   </label>
                 </div>
-                <div class="mt-4 grid gap-3 sm:grid-cols-2">
-                  <label
-                    class="flex items-center justify-between gap-3 rounded-xl border border-n-weak p-3"
-                  >
-                    <span>
-                      <span class="block text-sm font-semibold text-n-slate-12"
-                        >Impostos inclusos</span
-                      >
-                      <span class="text-xs text-n-slate-10"
-                        >Indica como os valores serão apresentados.</span
-                      >
-                    </span>
-                    <input
-                      v-model="proposalForm.taxes_included"
-                      type="checkbox"
-                      class="size-5 accent-n-teal-9"
-                    />
-                  </label>
-                  <label
-                    class="flex items-center justify-between gap-3 rounded-xl border border-n-weak p-3"
-                  >
-                    <span>
-                      <span class="block text-sm font-semibold text-n-slate-12"
-                        >Acompanhamento automático</span
-                      >
-                      <span class="text-xs text-n-slate-10"
-                        >Registrar lembrete após o envio.</span
-                      >
-                    </span>
-                    <input
-                      v-model="proposalForm.follow_up_enabled"
-                      type="checkbox"
-                      class="size-5 accent-n-iris-9"
-                    />
-                  </label>
-                </div>
-                <label
-                  v-if="proposalForm.follow_up_enabled"
-                  class="mt-4 block text-sm font-medium text-n-slate-11"
-                >
-                  Acompanhamento após (dias)
-                  <input
-                    v-model.number="proposalForm.follow_up_days"
-                    type="number"
-                    min="0"
-                    class="mt-1 w-full max-w-xs rounded-lg border border-n-weak px-3 py-2"
-                  />
-                </label>
-              </section>
+              </details>
             </fieldset>
+            <div class="mt-3 flex justify-end">
+              <button
+                :disabled="saving || selectedProposal.locked"
+                class="rounded-lg bg-n-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                <i class="i-lucide-save mr-1" /> Salvar alterações
+              </button>
+            </div>
           </form>
 
           <div
@@ -2355,25 +2383,20 @@ onMounted(async () => {
               >
                 + Adicionar
               </button>
-              <CommercialGratuityFields
-                v-model="itemForm.commercial_gratuity"
-                class="md:col-span-4"
-                :disabled="itemSaving"
-              />
             </form>
 
-            <div class="mt-4 overflow-auto rounded-xl border border-n-weak">
+            <div class="mt-4 overflow-x-auto rounded-xl border border-n-weak">
               <table class="min-w-full divide-y divide-n-weak text-sm">
                 <thead
                   class="bg-n-alpha-2 text-left text-xs uppercase text-n-slate-10"
                 >
                   <tr>
-                    <th class="px-4 py-3">Produto</th>
-                    <th class="px-4 py-3 text-right">Qtd</th>
-                    <th class="px-4 py-3 text-right">Preço unitário</th>
-                    <th class="px-4 py-3 text-right">Desconto</th>
-                    <th class="px-4 py-3 text-right">{{ totalLabel }}</th>
-                    <th class="px-4 py-3" />
+                    <th class="px-3 py-2">Produto</th>
+                    <th class="px-3 py-2 text-right">Qtd</th>
+                    <th class="px-3 py-2 text-right">Preço unitário</th>
+                    <th class="px-3 py-2 text-right">Desconto</th>
+                    <th class="px-3 py-2 text-right">{{ totalLabel }}</th>
+                    <th class="px-3 py-2" />
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-n-weak">
@@ -2386,34 +2409,18 @@ onMounted(async () => {
                     </td>
                   </tr>
                   <tr v-for="item in selectedProposal.items" :key="item.id">
-                    <td class="px-4 py-3">
+                    <td class="px-3 py-2">
                       <p class="font-medium text-n-slate-12">
                         {{ item.name_snapshot }}
                       </p>
-                      <form
-                        v-if="!selectedProposal.locked"
-                        class="mt-3 space-y-2"
-                        @submit.prevent="updateItem(item)"
+                      <div
+                        class="mt-1 flex flex-wrap items-center gap-1 text-xs"
                       >
-                        <CommercialGratuityFields
-                          v-model="item.commercial_gratuity"
-                          :disabled="itemSaving"
-                        />
-                        <button
-                          type="submit"
-                          :disabled="itemSaving"
-                          class="rounded-lg border border-n-weak px-3 py-2 text-sm"
+                        <span
+                          v-if="item.product?.sku"
+                          class="mr-1 text-n-slate-11"
+                          >SKU {{ item.product.sku }}</span
                         >
-                          {{ t('CRM.GRATUITY.SAVE') }}
-                        </button>
-                      </form>
-                      <p
-                        v-if="item.product?.sku"
-                        class="text-xs text-n-slate-10"
-                      >
-                        SKU {{ item.product.sku }}
-                      </p>
-                      <div class="mt-2 flex flex-wrap gap-1 text-[11px]">
                         <span
                           class="rounded-full bg-n-iris-3 px-2 py-0.5 text-n-iris-11"
                         >
@@ -2435,7 +2442,7 @@ onMounted(async () => {
                         </span>
                       </div>
                     </td>
-                    <td class="px-4 py-3 text-right">
+                    <td class="px-3 py-2 text-right">
                       <input
                         v-model.number="item.quantity"
                         min="1"
@@ -2445,7 +2452,7 @@ onMounted(async () => {
                         @change="updateItem(item)"
                       />
                     </td>
-                    <td class="px-4 py-3 text-right">
+                    <td class="px-3 py-2 text-right">
                       <input
                         :value="moneyInput(item.unit_price_cents)"
                         min="0"
@@ -2456,7 +2463,7 @@ onMounted(async () => {
                         @change="updateItemPrice(item, $event.target.value)"
                       />
                     </td>
-                    <td class="px-4 py-3 text-right">
+                    <td class="px-3 py-2 text-right">
                       <input
                         :value="moneyInput(item.discount_cents)"
                         min="0"
@@ -2467,7 +2474,7 @@ onMounted(async () => {
                         @change="updateItemDiscount(item, $event.target.value)"
                       />
                     </td>
-                    <td class="px-4 py-3 text-right font-semibold">
+                    <td class="px-3 py-2 text-right font-semibold">
                       <CrmValueDisplay :cents="item.initial_total_cents" />
                       <p
                         v-if="item.recurring_total_cents"
@@ -2477,7 +2484,7 @@ onMounted(async () => {
                         <CrmValueDisplay :cents="item.recurring_total_cents" />
                       </p>
                     </td>
-                    <td class="px-4 py-3 text-right">
+                    <td class="px-3 py-2 text-right">
                       <button
                         v-if="!selectedProposal.locked"
                         type="button"
@@ -2491,25 +2498,6 @@ onMounted(async () => {
                   </tr>
                 </tbody>
               </table>
-            </div>
-
-            <div
-              class="ml-auto mt-4 grid w-full max-w-sm gap-2 rounded-xl bg-n-alpha-2 p-4"
-            >
-              <label class="text-sm font-medium text-n-slate-11"
-                >Desconto comercial adicional (R$)</label
-              ><input
-                v-model="proposalDiscount"
-                type="number"
-                min="0"
-                step="0.01"
-                class="rounded-lg border border-n-weak px-3 py-2"
-                :disabled="selectedProposal.locked || itemSaving"
-              />
-              <p class="text-xs text-n-slate-10">
-                Aplicado depois dos descontos individuais dos produtos. Clique
-                em Salvar no bloco comercial antes do envio.
-              </p>
             </div>
           </div>
 

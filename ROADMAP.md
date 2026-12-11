@@ -63,3 +63,8 @@ Evidências locais deste incremento: [QA CRM simplificado](docs/qa/gopure-crm-si
 ## Incremento 2026-11-19 — Ações de produtos
 
 - [x] Corrigir edição reativa, exclusão confirmada e mensagens de vínculos protegidos. [Evidências locais](docs/qa/gopure-produtos-acoes-20261119.md).
+
+
+## Incremento 2026-12-11 — Layout de produtos das propostas
+
+- [x] Detalhes recolhidos e produtos compactos, preservando lógica e campanhas. [QA local](docs/qa/gopure-propostas-layout-produtos-20261211.md).

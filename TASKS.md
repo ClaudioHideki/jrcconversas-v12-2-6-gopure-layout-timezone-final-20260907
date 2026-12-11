@@ -73,3 +73,6 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 - [ ] Obter autorização específica para push e publicação deste incremento; não realizar deploy automático.
 
 A implementação, testes locais e limitações estão registrados em [docs/qa/gopure-respostas-rapidas-20261116.md](docs/qa/gopure-respostas-rapidas-20261116.md). Sem autorização de publicação ou deploy para este incremento.
+
+
+- [x] **PROPOSTAS-LAYOUT-20261211:** Remover interface de gratuidade comercial, recolher detalhes comerciais e de faturamento e compactar produtos. Validação local registrada em [QA](docs/qa/gopure-propostas-layout-produtos-20261211.md); sem publicação ou deploy.
