@@ -81,6 +81,7 @@ export function createServiceDeskOperationsClient(http) {
         'service_id',
         'files',
         'file_fingerprints',
+        'internal_request',
       ]);
       const ticket = fields(payload.ticket, [
         'title',
@@ -99,15 +100,23 @@ export function createServiceDeskOperationsClient(http) {
         'assignee_account_user_id',
         'service_fields',
         'company_id',
+        'establishment_company_id',
       ]);
-      ['company_id', 'ticket_type_id', 'subcategory_id', 'contract_id'].forEach(
-        field => {
-          if (ticket[field] != null) ticket[field] = id(ticket[field]);
-        }
-      );
+      [
+        'company_id',
+        'establishment_company_id',
+        'ticket_type_id',
+        'subcategory_id',
+        'contract_id',
+      ].forEach(field => {
+        if (ticket[field] != null) ticket[field] = id(ticket[field]);
+      });
       const body = {
         unit_id: id(payload.unit_id),
         ticket,
+        ...(payload.internal_request === true
+          ? { internal_request: true }
+          : {}),
         ...(payload.service_id ? { service_id: id(payload.service_id) } : {}),
         ...(payload.conversation_id
           ? { conversation_id: id(payload.conversation_id) }

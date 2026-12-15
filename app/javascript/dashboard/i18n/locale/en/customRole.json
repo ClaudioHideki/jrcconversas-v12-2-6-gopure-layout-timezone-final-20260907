@@ -119,7 +119,8 @@
       "JRC_SERVICE_DESK_APPROVALS_REQUEST": "Request approvals",
       "JRC_SERVICE_DESK_APPROVALS_DECIDE": "Decide assigned approvals",
       "JRC_SERVICE_DESK_INCIDENTS_MANAGE": "Manage Service Desk incidents",
-      "JRC_SERVICE_DESK_TICKETS_CLAIM": "Claim next eligible ticket"
+      "JRC_SERVICE_DESK_TICKETS_CLAIM": "Claim next eligible ticket",
+      "JRC_RELATIONSHIP_EXPORT": "Relationship: export authorized survey reports"
     },
     "FORM": {
       "NAME": {

@@ -50,7 +50,8 @@ export function metricQuery(query, metric) {
   const result = { ...normalizeQuery(query), page: 1 };
   delete result.status_id;
   delete result.phase;
-  if (metric !== 'total') result.phase = metric;
+  if (metric !== 'total')
+    result.phase = metric === 'resolved' ? 'finished' : metric;
   return result;
 }
 export function displayedScope(context, unitId) {
@@ -86,6 +87,8 @@ export function namedReportValue(dimension, value, items, context, unitId) {
     by_service: 'service',
     by_category: 'category',
     by_priority: 'priority',
+    by_status: 'status',
+    by_team: 'team',
     by_customer: 'company',
   }[dimension];
   if (!field) return null;

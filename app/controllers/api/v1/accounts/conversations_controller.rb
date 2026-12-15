@@ -4,7 +4,8 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
   include HmacConcern
 
   before_action :conversation, except: [:index, :meta, :search, :create, :filter]
-  before_action :inbox, :contact, :contact_inbox, only: [:create]
+  before_action :inbox, :contact, only: [:create]
+  before_action :contact_inbox, only: [:create], unless: :service_desk_reply?
 
   ATTACHMENT_RESULTS_PER_PAGE = 100
 
@@ -41,6 +42,8 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
   end
 
   def create
+    return create_service_desk_reply if service_desk_reply?
+
     ActiveRecord::Base.transaction do
       @conversation = ConversationBuilder.new(params: params, contact_inbox: @contact_inbox).perform
       Messages::MessageBuilder.new(Current.user, @conversation, params[:message]).perform if params[:message].present?
@@ -145,6 +148,18 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
   end
 
   private
+
+  def service_desk_reply?
+    params.key?(:service_desk_ticket_id)
+  end
+
+  def create_service_desk_reply
+    @conversation = JrcServiceDesk::ConversationReplyService.new(user_context: pundit_user).call(
+      ticket_id: params[:service_desk_ticket_id], inbox: @inbox, contact: @contact, params: params
+    )
+  rescue JrcServiceDesk::ConversationReplyError => e
+    render json: { code: e.message }, status: :unprocessable_entity
+  end
 
   def permitted_update_params
     # TODO: Move the other conversation attributes to this method and remove specific endpoints for each attribute

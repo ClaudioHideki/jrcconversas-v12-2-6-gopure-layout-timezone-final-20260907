@@ -24,6 +24,30 @@ class Webhooks::Trigger
   end
 
   def execute
+    return execute_delivery unless @webhook_type == :api_inbox_webhook && @payload[:event] == 'message_created' && message
+
+    if message.content_attributes['service_desk_delivery_id']
+      JrcServiceDesk::NotificationExecution.new(message).perform { execute_service_desk_delivery }
+    elsif JrcRelationship::SurveyMessageExecution.applies?(message)
+      JrcRelationship::SurveyMessageExecution.new(message).perform { execute_service_desk_delivery }
+    else
+      execute_service_desk_delivery
+    end
+  end
+
+  def execute_service_desk_delivery
+    JrcServiceDesk::OutboundAttachments.authorize_message!(message)
+    JrcServiceDesk::ReplyIdentityDelivery.authorize!(message)
+    if message.outgoing? && !message.private? && JrcServiceDesk::OutboundAttachments.protected?(message)
+      message.update!(status: :failed, external_error: 'Protected Service Desk attachments require an authenticated media upload transport; API inbox URL delivery is unavailable')
+      return
+    end
+    execute_delivery
+  rescue Pundit::NotAuthorizedError => error
+    message.update!(status: :failed, external_error: error.message)
+  end
+
+  def execute_delivery
     jrc_delivery&.validate!(url: @url, secret: @secret, delivery_id: @delivery_id)
     return if jrc_delivery&.defer_campaign!(url: @url, payload: @payload, webhook_type: @webhook_type, secret: @secret, delivery_id: @delivery_id)
 

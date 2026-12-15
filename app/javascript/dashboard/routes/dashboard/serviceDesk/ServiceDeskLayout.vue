@@ -1,8 +1,10 @@
 <script setup>
 import { computed } from 'vue';
-import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
+import { RouterView, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import Icon from 'dashboard/components-next/icon/Icon.vue';
+import portalPt from '../../../../portal/requester/pt_BR.json';
+import portalEn from '../../../../portal/requester/en.json';
+import ModuleTabs from 'dashboard/components-next/navigation/ModuleTabs.vue';
 import Button from 'dashboard/components-next/button/Button.vue';
 import { provideServiceDesk } from './composables/useServiceDesk';
 import { SERVICE_DESK_ROUTES, serviceDeskRouteName } from './routeDefinitions';
@@ -12,37 +14,112 @@ import ServiceDeskState from './components/ServiceDeskState.vue';
 import ScreenGuidance from './components/ScreenGuidance.vue';
 import WriteFeedback from './components/WriteFeedback.vue';
 import './serviceDesk.css';
-import { tones, screenTones } from './helpers/visualTheme';
 import { crmControlClasses } from '../crm/crmControlClasses';
-const { t } = useI18n();
+const { t, tm, mergeLocaleMessage } = useI18n();
+mergeLocaleMessage('pt_BR', portalPt);
+mergeLocaleMessage('en', portalEn);
 const route = useRoute();
 const router = useRouter();
 const session = provideServiceDesk();
 const { state, enabled, accountId, userId } = session;
 const groups = ['operation', 'governance', 'management'];
+const screenLabels = computed(() => ({
+  ...tm('JRC_SERVICE_DESK.SCREENS'),
+  policies: t('JRC_SERVICE_DESK.EXPERIENCE.manage_policies'),
+}));
+const primaryKeys = [
+  'overview',
+  'tickets',
+  'mine',
+  'sla',
+  'assignees',
+  'reports',
+];
+const showOverview = computed(() =>
+  screenAccessible(
+    state.context,
+    SERVICE_DESK_ROUTES.find(item => item.key === 'overview')
+  )
+);
+const primaryEntries = computed(() =>
+  primaryKeys
+    .map(key => SERVICE_DESK_ROUTES.find(item => item.key === key))
+    .filter(item => screenAccessible(state.context, item))
+    .filter(item => item.key !== 'tickets' || !showOverview.value)
+    .map(item => ({
+      ...item,
+      label: screenLabels.value[item.key],
+    }))
+);
 const groupLabels = computed(() => ({
   operation: t('JRC_SERVICE_DESK.GROUPS.operation'),
   governance: t('JRC_SERVICE_DESK.GROUPS.governance'),
   management: t('JRC_SERVICE_DESK.GROUPS.management'),
 }));
 const activeScreen = computed(() => route.meta.serviceDeskScreen || 'overview');
-const activeGroup = computed(
-  () =>
-    SERVICE_DESK_ROUTES.find(item => item.key === activeScreen.value)?.group ||
-    (['detail', 'edit'].includes(activeScreen.value)
-      ? 'operation'
-      : 'management')
+const managementOverview = computed(
+  () => activeScreen.value === 'overview' && state.status === 'ready'
 );
-const groupTone = group =>
-  ({ operation: 'blue', governance: 'amber', management: 'iris' })[group];
+const activeNavigationKey = computed(() =>
+  activeScreen.value === 'tickets' && showOverview.value
+    ? 'overview'
+    : activeScreen.value
+);
 const entries = group =>
   SERVICE_DESK_ROUTES.filter(
-    item => item.group === group && screenAccessible(state.context, item)
+    item =>
+      item.group === group &&
+      !primaryKeys.includes(item.key) &&
+      screenAccessible(state.context, item)
   );
 const to = key => ({
   name: serviceDeskRouteName(key),
   params: { accountId: accountId.value },
+  query: ['overview', 'tickets', 'mine', 'sla', 'reports'].includes(key)
+    ? { customer_segment_id: route.query.customer_segment_id }
+    : {},
 });
+const clearCustomerSegment = async () => {
+  const query = { ...route.query };
+  delete query.customer_segment_id;
+  delete query.page;
+  await router.replace({ query });
+  await session.retry();
+};
+const tabTones = {
+  overview: 'blue',
+  tickets: 'teal',
+  mine: 'violet',
+  sla: 'amber',
+  assignees: 'cyan',
+  reports: 'rose',
+};
+const navigationItems = computed(() =>
+  primaryEntries.value.map(item => ({
+    ...item,
+    tone: tabTones[item.key],
+    to: to(item.key),
+  }))
+);
+const navigationGroups = computed(() =>
+  groups.map(group => ({
+    key: group,
+    label: groupLabels.value[group],
+    icon: {
+      operation: 'i-lucide-workflow',
+      governance: 'i-lucide-shield-check',
+      management: 'i-lucide-settings',
+    }[group],
+    tone: { operation: 'cyan', governance: 'violet', management: 'rose' }[
+      group
+    ],
+    entries: entries(group).map(item => ({
+      ...item,
+      label: screenLabels.value[item.key],
+      to: to(item.key),
+    })),
+  }))
+);
 const screenAllowed = computed(() =>
   screenAccessible(
     state.context,
@@ -59,7 +136,7 @@ const breadcrumbs = computed(() => {
       label: t('JRC_SERVICE_DESK.SCREENS.tickets'),
       route: to('tickets'),
     });
-  items.push({ label: t(`JRC_SERVICE_DESK.SCREENS.${activeScreen.value}`) });
+  items.push({ label: screenLabels.value[activeScreen.value] });
   return items;
 });
 const blocked = computed(() =>
@@ -72,153 +149,117 @@ const blocked = computed(() =>
 <template>
   <div
     class="jrc-service-desk-root flex flex-1 min-w-0 min-h-0 !flex-col"
-    :class="crmControlClasses"
+    :class="[crmControlClasses, activeScreen === 'assets' && 'h-full']"
     data-testid="jrc-service-desk"
   >
     <template v-if="enabled">
-      <header class="shrink-0 border-b border-n-weak bg-n-solid-2 p-4">
-        <div class="mb-3 flex items-center gap-3">
-          <span
-            class="grid size-11 place-content-center rounded-2xl bg-blue-700 text-white shadow-sm"
-          >
-            <Icon icon="i-lucide-headset" class="size-6" />
-          </span>
+      <main
+        :key="`${accountId}:${userId}`"
+        class="min-h-0 min-w-0 flex-1 overflow-auto p-4 xl:p-5"
+        :class="
+          managementOverview
+            ? 'bg-n-solid-1'
+            : 'bg-gradient-to-br from-blue-100/80 via-sky-50/70 to-indigo-100/70 dark:from-n-solid-1 dark:via-n-solid-2 dark:to-n-solid-1'
+        "
+      >
+        <Button
+          v-if="blocked && route.query.customer_segment_id"
+          class="mb-4"
+          :label="t('CRM.CORPORATE_SEGMENTS.CLEAR_FILTER')"
+          variant="outline"
+          color="slate"
+          @click="clearCustomerSegment"
+        />
+        <Breadcrumb
+          v-if="state.status === 'ready' && !managementOverview"
+          :items="breadcrumbs"
+          @click="item => item.route && router.push(item.route)"
+        />
+        <header
+          v-if="managementOverview"
+          class="mb-3 flex flex-wrap items-center justify-between gap-3"
+        >
           <div>
-            <h1 class="m-0 text-xl font-bold text-n-slate-12">
+            <h2 class="m-0 text-xl font-bold text-n-slate-12">
               {{ t('JRC_SERVICE_DESK.MODULE') }}
-            </h1>
-            <p class="m-0 text-xs text-n-slate-11">
-              {{ t('JRC_SERVICE_DESK.SUBTITLE') }}
+            </h2>
+            <p class="m-0 text-sm text-n-slate-11">
+              {{ t('JRC_SERVICE_DESK.MANAGEMENT_OVERVIEW.subtitle') }}
             </p>
           </div>
           <Button
-            v-if="entries('operation').some(item => item.key === 'new')"
-            class="ml-auto"
+            v-if="
+              state.context?.units.some(
+                unit => unit.permissions.create_ticket === true
+              )
+            "
+            :label="t('JRC_SERVICE_DESK.COMMON.open_structure')"
             icon="i-lucide-plus"
-            :label="t('JRC_SERVICE_DESK.SCREENS.new')"
+            size="sm"
             @click="router.push(to('new'))"
           />
+        </header>
+        <ModuleTabs
+          v-if="
+            state.status === 'ready' &&
+            !['detail', 'edit', 'new'].includes(activeScreen)
+          "
+          class="mb-4"
+          :compact="managementOverview"
+          :label="t('JRC_SERVICE_DESK.REDESIGN_LIST.navigation')"
+          :items="navigationItems"
+          :groups="navigationGroups"
+          :active-key="activeNavigationKey"
+        />
+        <div
+          v-if="state.status !== 'ready' && !blocked"
+          class="sd-context-notice"
+        >
+          <span>
+            {{ t('JRC_SERVICE_DESK.SCOPE.contract_pending') }}
+          </span>
+          <Button
+            :label="t('JRC_SERVICE_DESK.COMMON.retry')"
+            size="xs"
+            variant="ghost"
+            :disabled="state.status === 'loading'"
+            @click="session.retry()"
+          />
         </div>
-        <nav
-          class="flex gap-2 overflow-x-auto"
-          :aria-label="t('JRC_SERVICE_DESK.MODULE')"
-        >
-          <RouterLink
-            v-for="group in groups.filter(value => entries(value).length)"
-            :key="group"
-            :to="to(entries(group)[0].key)"
-            class="flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-n-blue-9"
-            :class="
-              activeGroup === group
-                ? tones[groupTone(group)].solid
-                : tones[groupTone(group)].soft
-            "
-            :aria-current="activeGroup === group ? 'page' : undefined"
-          >
-            <Icon
-              :icon="
-                {
-                  operation: 'i-lucide-headset',
-                  governance: 'i-lucide-shield-check',
-                  management: 'i-lucide-chart-no-axes-combined',
-                }[group]
-              "
-              class="size-4"
-            />{{ groupLabels[group] }}
-          </RouterLink>
-        </nav>
-      </header>
-      <div class="flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row">
-        <aside
-          class="sd-module-nav !w-full lg:!w-52 !max-h-none"
-          :aria-label="t('JRC_SERVICE_DESK.MODULE')"
-        >
-          <div class="flex items-center gap-3 px-3 py-4 border-b border-n-weak">
-            <Icon icon="i-lucide-headset" class="size-6 text-n-blue-11" />
-            <div>
-              <h2 class="text-base font-semibold m-0 text-n-slate-12">
-                {{ t('JRC_SERVICE_DESK.MODULE') }}
-              </h2>
-              <span class="text-xs text-n-slate-11">
-                {{ t('JRC_SERVICE_DESK.COMMON.structure') }}
-              </span>
-            </div>
-          </div>
-          <nav
-            class="sd-module-nav-scroll !flex !flex-row lg:!flex-col !gap-2 overflow-x-auto"
-          >
-            <section v-for="group in groups" :key="group" class="mb-4 shrink-0">
-              <h2
-                class="text-[10px] font-semibold uppercase tracking-wider text-n-slate-11 px-3 mb-2"
-              >
-                {{ groupLabels[group] }}
-              </h2>
-              <RouterLink
-                v-for="item in entries(group)"
-                :key="item.key"
-                :to="to(item.key)"
-                class="sd-nav-link !rounded-xl focus-visible:ring-2 focus-visible:ring-n-blue-9"
-                :class="
-                  activeScreen === item.key ||
-                  (item.key === 'tickets' &&
-                    ['detail', 'edit'].includes(activeScreen))
-                    ? ['sd-nav-active', '!bg-blue-700 !text-white shadow-sm']
-                    : tones[screenTones[item.key] || 'blue'].soft
-                "
-                :aria-current="activeScreen === item.key ? 'page' : undefined"
-              >
-                <Icon :icon="item.icon" class="size-4 flex-shrink-0" />
-                <span>
-                  {{ t(`JRC_SERVICE_DESK.SCREENS.${item.key}`) }}
-                </span>
-              </RouterLink>
-            </section>
-          </nav>
-        </aside>
-        <main :key="`${accountId}:${userId}`" class="sd-main">
-          <Breadcrumb
-            v-if="state.status === 'ready'"
-            :items="breadcrumbs"
-            @click="item => item.route && router.push(item.route)"
-          />
-          <div
-            v-if="state.status !== 'ready' && !blocked"
-            class="sd-context-notice"
-          >
-            <span>
-              {{ t('JRC_SERVICE_DESK.SCOPE.contract_pending') }}
-            </span>
-            <Button
-              :label="t('JRC_SERVICE_DESK.COMMON.retry')"
-              size="xs"
-              variant="ghost"
-              :disabled="state.status === 'loading'"
-              @click="session.retry()"
-            />
-          </div>
-          <WriteFeedback
-            v-if="session.operations.state.notice"
-            :status="session.operations.state.notice"
-          />
+        <WriteFeedback
+          v-if="session.operations.state.notice"
+          :status="session.operations.state.notice"
+        />
+        <template v-if="blocked">
           <ServiceDeskState
-            v-if="blocked"
             :status="state.status"
             retry
             @retry="session.retry()"
           />
-          <ServiceDeskState
-            v-else-if="state.status !== 'ready'"
-            :status="state.status"
-            retry
-            @retry="session.retry()"
+          <Button
+            v-if="activeScreen !== 'new'"
+            class="mx-auto mt-4"
+            :label="t('JRC_SERVICE_DESK.SCREENS.new')"
+            icon="i-lucide-plus"
+            @click="router.push(to('new'))"
           />
-          <ServiceDeskState v-else-if="!screenAllowed" status="denied" />
-          <template v-else>
-            <ScreenGuidance :screen="activeScreen" />
-            <RouterView :key="`${accountId}:${userId}:${activeScreen}`" />
-          </template>
-        </main>
-      </div>
+        </template>
+        <ServiceDeskState
+          v-else-if="state.status !== 'ready'"
+          :status="state.status"
+          retry
+          @retry="session.retry()"
+        />
+        <ServiceDeskState v-else-if="!screenAllowed" status="denied" />
+        <template v-else>
+          <RouterView :key="`${accountId}:${userId}:${activeScreen}`" />
+          <ScreenGuidance
+            v-if="!['detail', 'edit', 'new'].includes(activeScreen)"
+            :screen="activeScreen"
+            class="mt-4"
+          />
+        </template>
+      </main>
     </template>
     <ServiceDeskState v-else status="disabled" />
   </div>

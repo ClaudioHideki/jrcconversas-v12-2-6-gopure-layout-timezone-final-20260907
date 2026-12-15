@@ -1,5 +1,7 @@
 <script setup>
 import { computed } from 'vue';
+import { useStore } from 'vuex';
+import PortalRoutingSettings from '../components/PortalRoutingSettings.vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import Button from 'dashboard/components-next/button/Button.vue';
@@ -9,6 +11,10 @@ import { useServiceDeskStructure } from 'dashboard/composables/useServiceDeskStr
 import { canPreviewScreen } from '../helpers/access';
 import { SERVICE_DESK_ROUTES, serviceDeskRouteName } from '../routeDefinitions';
 const { t } = useI18n();
+const store = useStore();
+const portalAdministrator = computed(
+  () => store.getters.getCurrentUserRole === 'administrator'
+);
 const router = useRouter();
 const session = useServiceDesk();
 const structure = useServiceDeskStructure(
@@ -22,8 +28,6 @@ const sections = [
   { key: 'categories', icon: 'i-lucide-tags' },
   { key: 'ticket_types', icon: 'i-lucide-list-filter' },
   { key: 'queues', icon: 'i-lucide-network' },
-  { key: 'units', icon: 'i-lucide-building' },
-  { key: 'operator_companies', icon: 'i-lucide-building-2' },
   { key: 'assignees', icon: 'i-lucide-users' },
   { key: 'catalog', icon: 'i-lucide-book-open-check' },
   { key: 'sla', icon: 'i-lucide-clock' },
@@ -116,7 +120,34 @@ const open = key =>
           @click="open(section.key)"
         />
       </Panel>
+      <Panel
+        v-if="session.state.context?.capabilities?.notifications?.manage"
+        :title="
+          t('JRC_SERVICE_DESK.REDESIGN_AUTOMATIONS.communication_settings')
+        "
+        icon="i-lucide-mail"
+      >
+        <p class="mb-4 text-xs text-n-slate-11">
+          {{ t('JRC_SERVICE_DESK.REDESIGN_AUTOMATIONS.communication_help') }}
+        </p>
+        <Button
+          size="sm"
+          variant="outline"
+          :label="t('JRC_SERVICE_DESK.COMMON.open')"
+          @click="
+            router.push({
+              name: serviceDeskRouteName('automations'),
+              params: { accountId: session.accountId.value },
+              query: { section: 'notifications' },
+            })
+          "
+        />
+      </Panel>
     </div>
+    <PortalRoutingSettings
+      v-if="portalAdministrator"
+      :account-id="session.accountId.value"
+    />
     <div
       class="mt-4 rounded-xl border border-n-weak bg-n-solid-1 p-4 text-sm text-n-slate-11"
     >

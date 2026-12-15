@@ -10,6 +10,14 @@
     "MESSAGE_BUBBLE": {
       "RETRY": "Enviar mensagem novamente",
       "ERROR_MESSAGE": "Não foi possível enviar, tente novamente"
+    },
+    "PROTECTED_ATTACHMENT": {
+      "FILE": "Anexo",
+      "LOADING": "Carregando anexo...",
+      "SCAN_PENDING": "Aguardando verificação do arquivo",
+      "TEMPORARY_ERROR": "Não foi possível carregar o anexo. Tente novamente.",
+      "UNAVAILABLE": "Anexo indisponível",
+      "RETRY": "Tentar novamente"
     }
   },
   "THUMBNAIL": {
@@ -154,5 +162,13 @@
   },
   "FOOTER_REPLY_TO": {
     "REPLY_TO": "Respondendo a:"
+  },
+  "SERVICE_DESK": {
+    "own_survey_response": "Sua resposta",
+    "store": "Loja solicitante",
+    "store_search": "Código, nome ou CNPJ da loja",
+    "search_stores": "Pesquisar lojas",
+    "store_company": "Razão social",
+    "store_cluster": "Cluster"
   }
 }

@@ -5,33 +5,27 @@ class Api::V1::Accounts::Relationship::SurveyAdministrationController < Api::V1:
 
   def index
     model = JrcRelationship::SurveyAdministration::MODELS.fetch(params[:kind])
-    render json: { payload: model.where(account: Current.account).order(:id).limit(500) }
+    rows = model.where(account: Current.account).where(
+      "NOT COALESCE(jsonb_exists(settings, 'service_desk_model'), false) OR settings->'service_desk_model' = 'null'::jsonb"
+    ).order(:id).limit(500)
+    render json: { payload: rows }
   end
 
   def save
-    attrs = if params[:kind] == 'definitions'
-              params.require(:record).permit(:name, :code, :kind, :status,
-                                             questions: [:key, :text, :type, :required, :min, :max, { condition: [:question, :operator, :value],
-                                                                                                      options: [:value, :label, :score] }],
-                                             settings: [:low_threshold, :recovery_enabled, :recovery_sla_hours, :thank_you, :ces_direction,
-                                                        :available_from, :available_until])
-            else
-              params.require(:record).permit(:name, :definition_id, :execution_member_id, :active, :priority,
-                                             matchers: [:source_type, :channel_type, :company_id, :unit_id, :team_id, :inbox_id, :product_id,
-                                                        :contract_id],
-                                             settings: [:channel, :frequency_days, :frequency_scope, :delay_minutes, :expires_hours,
-                                                        :max_attempts, :resend_minutes, :consent_required, :delivery_inbox_id,
-                                                        { whatsapp_template: [:inbox_id, :content, :template_fingerprint, { template_params: {} }] }])
-            end
+    ensure_legacy_record! if params[:id]
+    attrs = params[:kind] == 'definitions' ? definition_attributes : rule_attributes
+    ensure_legacy_definition!(attrs) if params[:kind] == 'rules' && attrs[:definition_id].present?
     row = administration.save(kind: params[:kind], id: params[:id], attributes: attrs.to_h, expected_version: params.dig(:record, :version))
     render json: row, status: params[:id] ? :ok : :created
   end
 
   def duplicate
+    ensure_legacy_record!
     render json: administration.duplicate(kind: params[:kind], id: params[:id], code: params[:code]), status: :created
   end
 
   def history
+    ensure_legacy_record!
     row = JrcRelationship::SurveyAdministration::MODELS.fetch(params[:kind]).where(account: Current.account).find(params[:id])
     render json: { payload: JrcRelationship::SurveyVersion.where(account: Current.account, entity_type: row.class.name,
                                                                  entity_id: row.id).order(version: :desc) }
@@ -72,6 +66,28 @@ class Api::V1::Accounts::Relationship::SurveyAdministrationController < Api::V1:
 
   private
 
+  def definition_attributes
+    params.require(:record).permit(:name, :code, :kind, :status,
+                                   questions: [:key, :text, :type, :required, :min, :max, { condition: [:question, :operator, :value],
+                                                                                            options: [:value, :label, :score] }],
+                                   settings: [:low_threshold, :recovery_enabled, :recovery_sla_hours, :thank_you, :ces_direction,
+                                              :available_from, :available_until])
+  end
+
+  def rule_attributes
+    params.require(:record).permit(:name, :definition_id, :execution_member_id, :active, :priority,
+                                   matchers: [:source_type, :channel_type, :company_id, :unit_id, :team_id, :inbox_id, :product_id,
+                                              :contract_id],
+                                   settings: [:channel, :frequency_days, :frequency_scope, :delay_minutes, :expires_hours,
+                                              :max_attempts, :resend_minutes, :consent_required, :delivery_inbox_id,
+                                              { whatsapp_template: [:inbox_id, :content, :template_fingerprint, { template_params: {} }] }])
+  end
+
+  def ensure_legacy_definition!(attributes)
+    definition = JrcRelationship::SurveyDefinition.where(account: Current.account).find(attributes[:definition_id])
+    raise Pundit::NotAuthorizedError if definition.settings['service_desk_model'].present?
+  end
+
   def native_call_origins(visibility)
     calls = visibility.calls(contact_ids: Current.account.contacts.select(:id), conversation_ids: visibility.conversations.select(:id))
     calls ? mapped_origins(calls) { |row| "Ligação ##{row.id}" } : []
@@ -94,6 +110,11 @@ class Api::V1::Accounts::Relationship::SurveyAdministrationController < Api::V1:
     scope.select { |row| JrcRelationship::ManualAttendance.eligible?(row) }.map do |row|
       { type: row.class.name, id: row.id, label: row.title }
     end
+  end
+
+  def ensure_legacy_record!
+    row = JrcRelationship::SurveyAdministration::MODELS.fetch(params[:kind]).where(account: Current.account).find(params[:id])
+    raise Pundit::NotAuthorizedError if row.settings['service_desk_model'].present?
   end
 
   def administration

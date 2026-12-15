@@ -183,6 +183,32 @@ class Message < ApplicationRecord
     )
   end
 
+  def display_content_attributes
+    attributes = content_attributes.to_h.except('jrc_broker_legacy_unconfirmed', JrcBroker::ProjectionReceipt::DISPLAY,
+                                               Messages::DirectWaidRetryGuard::DISPLAY, 'jrc_direct_individual_receipt_required')
+    attributes[Messages::DirectWaidRetryGuard::DISPLAY] = true if failed? && Messages::DirectWaidRetryGuard.applies?(self)
+    if (delivered? || read?) && outgoing? && !private? && sender_type == 'User' && sender_id && Messages::DirectWaidRetryGuard.configured?(inbox)
+      attributes['jrc_direct_individual_receipt_required'] = true
+    end
+    projection = JrcBroker::ProjectionReceipt.current(self, attributes)
+    attributes.delete(JrcBroker::ProjectionReceipt::POINTER)
+    attributes[JrcBroker::ProjectionReceipt::DISPLAY] = projection.slice('kind', 'state') if projection
+    return attributes unless legacy_broker_outbound?(attributes)
+
+    obligation = if has_attribute?('jrc_broker_obligation_exists')
+                   self['jrc_broker_obligation_exists']
+                 else
+                   JrcBrokerWebhookObligation.exists?(message_id: id)
+                 end
+    obligation ? attributes.merge('jrc_broker_legacy_unconfirmed' => true) : attributes
+  end
+
+  def legacy_broker_outbound?(attributes)
+    (sent? || failed?) && JrcBrokerWebhookObligation.deliverable_message?(self) && attributes['jrc_broker_outbound'].blank? &&
+      attributes['jrc_broker_historical'] != true && attributes['jrc_broker_message_id'].blank? && attributes['external_echo'].blank?
+  end
+  private :legacy_broker_outbound?
+
   def webhook_data
     data = {
       account: account.webhook_data,

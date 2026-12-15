@@ -90,8 +90,16 @@ class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController
   end
 
   def contactable_inboxes
-    @all_contactable_inboxes = Contacts::ContactableInboxesService.new(contact: @contact).get
-    @contactable_inboxes = @all_contactable_inboxes.select { |contactable_inbox| policy(contactable_inbox[:inbox]).show? }
+    service_desk_reply = params[:service_desk_reply] == 'true'
+    address_fallback = service_desk_reply ? JrcServiceDesk::RequesterContactDetails.call(@contact) : {}
+    inboxes = Contacts::ContactableInboxesService.new(contact: @contact, address_fallback: address_fallback).get
+    @contactable_inboxes = inboxes.select { |entry| policy(entry[:inbox]).show? }
+    return unless service_desk_reply
+
+    @contactable_inboxes = @contactable_inboxes.filter_map do |entry|
+      channel = JrcServiceDesk::ConversationReplyService.channel(entry[:inbox])
+      entry.merge(service_desk_reply_channel: channel) if channel
+    end
   end
 
   # TODO : refactor this method into dedicated contacts/custom_attributes controller class and routes
@@ -121,6 +129,9 @@ class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController
   end
 
   def update
+    return add_missing_address(:phone_number) if params.key?(:phone_number_if_missing)
+    return add_missing_address(:email) if params.key?(:email_if_missing)
+
     @contact.assign_attributes(contact_update_params)
     @contact.save!
     process_avatar_from_url
@@ -144,6 +155,29 @@ class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController
   end
 
   private
+
+  def add_missing_address(field)
+    parameter = "#{field}_if_missing"
+    email = field == :email
+    address = email ? JrcCustomers::Identity.email(params[parameter]) : JrcCustomers::Identity.phone(params[parameter], country: 'BR')
+    raise ActionController::ParameterMissing, parameter if address.blank?
+
+    @contact.with_lock do
+      next if @contact[field] == address
+      if @contact[field].present?
+        code = email ? 'contact_email_already_set' : 'contact_phone_already_set'
+        next render_error({ code: code }, :conflict)
+      end
+
+      lookup = email ? { email: address } : { phone: address }
+      if JrcCustomers::IdentityResolver.new(account: Current.account).call(**lookup, exclude_id: @contact.id).exists?
+        @contact.errors.add(field, :taken)
+        raise ActiveRecord::RecordInvalid, @contact
+      end
+
+      @contact.update!(field => address)
+    end
+  end
 
   def prepare_relationship_context
     return unless params[:include_relationship_summary] == 'true'

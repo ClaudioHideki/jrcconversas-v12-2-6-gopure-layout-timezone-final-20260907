@@ -7,7 +7,7 @@ class JrcServiceDesk::PortalCreationService
   end
 
   def call(attributes:, idempotency_key:, files: [])
-    fields = %w[service_id service_revision title description service_fields conversation_id contract_id]
+    fields = %w[service_id service_revision title description service_fields conversation_id contract_id establishment_company_id]
     values = JrcServiceDesk::Input.attributes(attributes, fields)
     key = JrcServiceDesk::Input.request_key(idempotency_key)
     uploads = JrcServiceDesk::InteractionAttachments.prepare(files)
@@ -30,6 +30,9 @@ class JrcServiceDesk::PortalCreationService
   def locked_service(values)
     initial = JrcServiceDesk::PortalScope.new(contact_inbox: @identity, identity_proof: @identity_proof)
     service = initial.services.find(JrcServiceDesk::Input.id(values.fetch('service_id')))
+    # Native GoPure conversation callbacks also take an exclusive account lock.
+    # Acquire it before the unit lock, avoiding a shared-to-exclusive upgrade cycle.
+    Account.where(id: service.account_id).lock('FOR UPDATE').take!
     service.unit.lock!
     @identity.lock!('FOR SHARE')
     scope = JrcServiceDesk::PortalScope.new(contact_inbox: @identity, identity_proof: @identity_proof)
@@ -38,7 +41,7 @@ class JrcServiceDesk::PortalCreationService
 
   def execution_context(service)
     member = service.portal_execution_membership.account_user
-    context = JrcServiceDesk::OperationalContext.new(account: service.account, user: member.user, account_user: member)
+    context = JrcServiceDesk::OperationalContext.new(account: service.account, user: member.user, account_user: member, customer_execution: true)
     permitted = context.unit_allowed?(service.unit) && %i[tickets_create conversations_link].all? { |name| context.capability?(name) }
     permitted &&= JrcServiceDesk::NativeExecutionContext.with(context.to_h) { InboxPolicy.new(context.to_h, service.portal_inbox).show? }
     raise Pundit::NotAuthorizedError unless permitted
@@ -62,6 +65,7 @@ class JrcServiceDesk::PortalCreationService
   end
 
   def create_request(service, scope, context, values, submission)
+    validate_establishment!(service, values)
     conversation = conversation_for(scope, values)
     namespace = "portal:#{@identity.contact_id}:#{Digest::SHA256.hexdigest(submission[:key])}"
     ticket = create_ticket(service, context, conversation, values, namespace)
@@ -74,7 +78,15 @@ class JrcServiceDesk::PortalCreationService
       contact_inbox: @identity, inbox: @identity.inbox, execution_membership: service.portal_execution_membership,
       conversation: conversation, message: message, request_key: submission[:key], fingerprint: submission[:fingerprint],
       service_revision: JrcServiceDesk::ConfigurationResources.revision('services', service),
-      service_snapshot: JrcServiceDesk::ConfigurationResources.fields('services', service)
+      service_snapshot: request_service_snapshot(service, ticket)
+    )
+  end
+
+  def request_service_snapshot(service, ticket)
+    JrcServiceDesk::ConfigurationResources.fields('services', service).merge(
+      'requester_snapshot' => JrcServiceDesk::RequesterContactDetails.call(@identity.contact),
+      'portal_routing' => JrcServiceDesk::PortalRoutingConfiguration.read(service.unit),
+      'establishment' => ticket.catalogue_snapshot['establishment']
     )
   end
 
@@ -90,9 +102,21 @@ class JrcServiceDesk::PortalCreationService
     attributes = { title: values.fetch('title'), description: values['description'], requester_id: @identity.contact_id,
                    status_id: status.id, service_fields: values.fetch('service_fields', {}) }
     attributes[:contract_id] = values['contract_id'] if values.key?('contract_id')
+    attributes[:establishment_company_id] = values['establishment_company_id'] if values['establishment_company_id']
+    attributes.merge!(JrcServiceDesk::PortalRoutingConfiguration.resolve(unit: service.unit, context: context,
+                                                                         company_id: @identity.contact.company_id))
     JrcServiceDesk::CreateTicketWorkflowService.new(user_context: context.to_h).call(
       unit_id: service.unit_id, attributes: attributes, conversation_id: conversation.id, service_id: service.id,
       idempotency_key: namespace, origin_channel: 'portal'
     )
+  end
+
+  def validate_establishment!(service, values)
+    establishments = JrcServiceDesk::PortalEstablishments.new(identity: @identity, proof: @identity_proof)
+    required = establishments.enabled?(service)
+    raise ArgumentError, 'Select an authorized establishment' if required && values['establishment_company_id'].blank?
+    return unless values['establishment_company_id']
+
+    establishments.find!(values['establishment_company_id'], service: service)
   end
 end

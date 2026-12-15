@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
-import Button from 'dashboard/components-next/button/Button.vue';
-import RelationshipAPI from 'dashboard/api/jrcRelationship';
+import { surveyClasses } from '../surveys/surveyClasses';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import SatisfactionDashboard from '../components/SatisfactionDashboard.vue';
+import SurveyModelsManager from '../surveys/SurveyModelsManager.vue';
+import AutomaticSurveySettings from '../surveys/AutomaticSurveySettings.vue';
 import ModulePage from '../../jrcRelationship/ModulePage.vue';
 import ScopeBar from '../components/ScopeBar.vue';
 import State from '../components/ServiceDeskState.vue';
@@ -11,12 +12,15 @@ import { useServiceDesk } from '../composables/useServiceDesk';
 import { canonicalId } from '../helpers/access';
 const { t } = useI18n();
 const session = useServiceDesk();
-const router = useRouter();
-const mayAdminister = ref(false);
-let adminRevision = 0;
-let adminController;
+const tab = ref('overview');
 const unitId = ref('');
 const operatorId = ref('');
+const canConfigure = computed(
+  () => session.state.context?.capabilities?.surveys?.configure === true
+);
+const advanced = computed(
+  () => session.state.context?.capabilities?.surveys?.advanced !== false
+);
 const allowed = computed(
   () =>
     session.state.status === 'ready' &&
@@ -36,77 +40,103 @@ const identity = computed(
 watch(
   [() => session.state.context, () => session.state.status],
   () => {
-    unitId.value = '';
-    operatorId.value = '';
+    tab.value = 'overview';
+    const units = allowed.value ? session.state.context.units : [];
+    unitId.value = units.length === 1 ? units[0].id : '';
+    operatorId.value = units.length === 1 ? units[0].operator_company.id : '';
   },
-  { flush: 'sync' }
+  { flush: 'sync', immediate: true }
 );
-watch(
-  [identity, allowed, () => session.state.context, () => session.state.status],
-  async () => {
-    adminRevision += 1;
-    const revision = adminRevision;
-    adminController?.abort();
-    mayAdminister.value = false;
-    if (!selected.value) return;
-    const context = session.state.context;
-    adminController = new AbortController();
-    try {
-      const response = await RelationshipAPI.metadata(context.account_id, {
-        signal: adminController.signal,
-      });
-      if (
-        revision !== adminRevision ||
-        context !== session.state.context ||
-        !selected.value
-      )
-        return;
-      mayAdminister.value = response.data?.can_administer_surveys === true;
-    } catch {
-      if (revision === adminRevision) mayAdminister.value = false;
-    }
-  },
-  { immediate: true, flush: 'sync' }
-);
-onBeforeUnmount(() => {
-  adminRevision += 1;
-  adminController?.abort();
-});
 </script>
 
 <template>
   <section class="grid gap-4">
-    <h2 class="sd-page-title">{{ t('JRC_SERVICE_DESK.SCREENS.surveys') }}</h2>
-    <p class="text-sm text-n-slate-11">
-      {{ t('JRC_SERVICE_DESK.SURVEYS.native_scope') }}
-    </p>
+    <header
+      class="rounded-2xl bg-gradient-to-r from-[#031a3a] via-[#073f82] to-blue-700 p-5 text-white shadow-md"
+    >
+      <h2 class="m-0 flex items-center gap-3 text-2xl font-bold !text-white">
+        <span aria-hidden="true" class="i-lucide-user-round-check size-8" />{{
+          t('JRC_SERVICE_DESK.SCREENS.surveys')
+        }}
+      </h2>
+      <p class="mb-0 mt-2 text-sm text-blue-100">
+        {{ t('JRC_SERVICE_DESK.SATISFACTION.subtitle') }}
+      </p>
+    </header>
     <ScopeBar
       v-if="allowed"
       v-model:unit-id="unitId"
       v-model:operator-id="operatorId"
       required
+      class="rounded-xl border border-blue-200 bg-n-solid-1 p-3 [&>p]:hidden"
       data-testid="native-survey-scope"
     />
-    <p v-if="selected" class="rounded-lg border border-n-weak p-3 text-sm">
-      {{
-        t('JRC_SERVICE_DESK.EXPERIENCE.survey_scope_help', {
-          unit: selected.name,
-        })
-      }}
-    </p>
-    <Button
-      v-if="selected && mayAdminister"
-      variant="outline"
-      :label="t('JRC_SERVICE_DESK.EXPERIENCE.manage_surveys')"
-      @click="
-        router.push({
-          name: 'jrc_relationship_survey_admin',
-          params: { accountId: session.state.context.account_id },
-        })
+    <nav
+      v-if="selected"
+      :class="surveyClasses('sv-native-tabs')"
+      :aria-label="
+        $t('RELATIONSHIP.SURVEY_MODELS_V3.COPY.PESQUISAS_DE_SATISFACAO_ABE38A')
       "
+    >
+      <button
+        type="button"
+        :class="[
+          surveyClasses('sv-button'),
+          tab === 'overview' ? '!bg-blue-600 !text-white' : '',
+        ]"
+        :aria-selected="tab === 'overview'"
+        @click="tab = 'overview'"
+      >
+        {{ t('JRC_SERVICE_DESK.SATISFACTION.overview') }}
+      </button>
+      <button
+        v-if="advanced"
+        type="button"
+        :class="surveyClasses('sv-button')"
+        :aria-selected="tab === 'results'"
+        @click="tab = 'results'"
+      >
+        {{ t('JRC_SERVICE_DESK.SATISFACTION.responses_tab') }}
+      </button>
+      <button
+        v-if="canConfigure"
+        type="button"
+        :class="surveyClasses('sv-button')"
+        :aria-selected="tab === 'automatic'"
+        @click="tab = 'automatic'"
+      >
+        {{ t('JRC_SERVICE_DESK.AUTOMATIC_SURVEY.title') }}
+      </button>
+      <button
+        v-if="advanced"
+        type="button"
+        :class="surveyClasses('sv-button')"
+        :aria-selected="tab === 'models'"
+        @click="tab = 'models'"
+      >
+        {{ t('JRC_SERVICE_DESK.AUTOMATIC_SURVEY.advanced') }}
+      </button>
+    </nav>
+    <SatisfactionDashboard
+      v-if="selected && tab === 'overview'"
+      :key="identity"
+      :unit-id="selected.id"
+      :show-advanced="advanced"
+      @responses="tab = 'results'"
+    />
+    <AutomaticSurveySettings
+      v-if="selected && canConfigure && tab === 'automatic'"
+      :key="identity"
+      :unit-id="selected.id"
+    />
+    <SurveyModelsManager
+      v-if="selected && advanced && tab === 'models'"
+      :key="identity"
+      :account-id="session.state.context.account_id"
+      :unit="selected"
     />
     <ModulePage
-      v-if="selected"
+      v-if="selected && tab === 'results'"
       :key="identity"
       screen="surveys"
       :fixed-survey-scope="{
@@ -116,7 +146,7 @@ onBeforeUnmount(() => {
       data-testid="native-surveys"
     />
     <State
-      v-else
+      v-if="!selected"
       :status="
         allowed
           ? 'idle'

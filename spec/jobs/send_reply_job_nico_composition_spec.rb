@@ -35,7 +35,11 @@ RSpec.describe SendReplyJob do
     begin
       # The complete application-table set is explicit; no cascading expansion or
       # sequence reset is required to remove these disposable fixtures.
-      connection.execute("TRUNCATE #{tables.map { |name| connection.quote_table_name(name) }.join(', ')}")
+      # The named disposable database also contains append-only migration history.
+      # Disable triggers only for fixture cleanup; Rails restores them before the example runs.
+      connection.disable_referential_integrity do
+        connection.execute("TRUNCATE #{tables.map { |name| connection.quote_table_name(name) }.join(', ')}")
+      end
     rescue ActiveRecord::LockWaitTimeout
       activity = connection.select_all('SELECT pid,state,wait_event_type FROM pg_stat_activity WHERE datname=current_database()')
       raise "Fixture cleanup was blocked; disposable DB sessions: #{activity.to_a.inspect}"

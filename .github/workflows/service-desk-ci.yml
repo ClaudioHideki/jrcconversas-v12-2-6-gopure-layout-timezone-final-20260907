@@ -1,0 +1,179 @@
+name: GoPure - Service Desk CI
+
+on:
+  push:
+    branches: [codex/gopure-service-desk-lab2-20261215]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gopure-service-desk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Service Desk - frontend, contratos e compilacao
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RAILS_ENV: test
+      NODE_ENV: test
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.13.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint frontend do incremento
+        shell: bash
+        run: |
+          mapfile -d '' files < <(git diff --name-only -z f5f4ac0f36bcd5f745b6b01613ff30c3a9e587ae HEAD -- 'app/**/*.js' 'app/**/*.vue')
+          pnpm exec eslint "${files[@]}"
+      - name: Contratos do Service Desk
+        run: node --test test/jrc_service_desk/*.test.mjs
+      - name: Interface completa, portal e anexos autenticados
+        run: pnpm exec vitest run --config vitest.serviceDesk.config.ts
+      - name: Compilacao completa
+        run: pnpm exec vite build --mode test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: service-desk-test-assets
+          path: public/vite-test/
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  backend:
+    name: Service Desk - backend, permissoes e migracoes
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RAILS_ENV: test
+      NICO_MODE: fixture
+      DISABLE_BOOTSNAP: '1'
+      VITE_RUBY_AUTO_BUILD: 'false'
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_USERNAME: postgres
+      POSTGRES_PASSWORD: service-desk-ci-only
+      POSTGRES_DATABASE: jrc_rel_sd_candidate_test
+      REDIS_URL: redis://127.0.0.1:6379/12
+      SECRET_KEY_BASE: isolated-service-desk-ci-not-production
+      FRONTEND_URL: https://service-desk.example.test
+      JRC_SD_CONCURRENCY: '1'
+      ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY: synthetic-primary-key-qa-20261215a
+      ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY: synthetic-deterministic-qa-key-01
+      ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT: synthetic-key-derivation-salt-001
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: service-desk-ci-only
+          POSTGRES_DB: jrc_rel_sd_candidate_test
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7.4.0-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias de imagem
+        run: sudo apt-get update -qq && sudo apt-get install -y libvips-dev imagemagick
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: service-desk-test-assets
+          path: public/vite-test/
+      - name: Lint dos adaptadores refatorados
+        run: >-
+          bundle exec rubocop
+          app/controllers/dashboard_controller.rb
+          app/services/jrc_customers/company_writer.rb
+          app/policies/jrc_relationship/module_policy.rb
+          app/controllers/api/v1/accounts/relationship/records_controller.rb
+          app/controllers/api/v1/accounts/relationship/survey_administration_controller.rb
+          app/controllers/concerns/jrc_relationship/survey_record_actions.rb
+          app/services/jrc_service_desk/portal_creation_service.rb
+          app/jobs/send_reply_job.rb
+      - name: Aplicar migrations em banco sintetico
+        run: bundle exec rails db:migrate
+      - name: Backend completo do modulo e dependencias compartilhadas
+        run: >-
+          bundle exec ruby scripts/nico-specs.rb
+          spec/models/jrc_service_desk spec/policies/jrc_service_desk
+          spec/services/jrc_service_desk spec/jobs/jrc_service_desk spec/serializers/jrc_service_desk
+          spec/requests/api/v1/accounts/jrc_service_desk
+          spec/requests/api/v1/widget/service_desk* spec/requests/requester_portal
+          spec/services/jrc_relationship/survey* spec/services/jrc_relationship/automatic_service_desk_surveys*
+          spec/requests/api/v1/accounts/relationship spec/models/jrc_relationship spec/jobs/jrc_relationship
+          spec/services/jrc_customers spec/models/jrc_customers
+          spec/jobs/send_reply_job_spec.rb
+          spec/enterprise/models/custom_role_spec.rb
+          spec/enterprise/controllers/api/v1/accounts/custom_roles_controller_spec.rb
+          --exclude-pattern '**/{closure_revision_concurrency_spec,integrated_assignment_concurrency_spec}.rb'
+      - name: Carregamento Rails
+        run: bundle exec rails zeitwerk:check
+
+  independent-concurrency:
+    name: Service Desk - concorrencia HTTP e NICO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RAILS_ENV: test
+      NICO_MODE: fixture
+      DISABLE_BOOTSNAP: '1'
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_USERNAME: postgres
+      POSTGRES_PASSWORD: service-desk-ci-only
+      POSTGRES_DATABASE: jrc_sd_bc_portal_concurrency_20261025_test
+      REDIS_URL: redis://127.0.0.1:6379/13
+      SECRET_KEY_BASE: isolated-service-desk-concurrency-not-production
+      FRONTEND_URL: https://service-desk.example.test
+      JRC_SD_CONCURRENCY: '1'
+      JRC_SD_INTEGRATED_CONCURRENCY: '1'
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: service-desk-ci-only
+          POSTGRES_DB: jrc_sd_bc_portal_concurrency_20261025_test
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7.4.0-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias de imagem
+        run: sudo apt-get update -qq && sudo apt-get install -y libvips-dev imagemagick
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - name: Estrutura sintetica isolada
+        run: bundle exec rails db:schema:load
+      - name: Concorrencia com conexoes PostgreSQL independentes
+        run: >-
+          bundle exec ruby scripts/nico-specs.rb
+          spec/services/jrc_service_desk/shared_requesters_concurrency_spec.rb
+          spec/services/jrc_service_desk/closure_revision_concurrency_spec.rb
+          spec/services/jrc_service_desk/integrated_assignment_concurrency_spec.rb
+      - name: Banco separado dos gates NICO
+        env:
+          POSTGRES_DATABASE: jrc_nico_broker_candidate_test
+        run: bundle exec rails db:create db:schema:load
+      - name: NICO preservado no job compartilhado
+        env:
+          POSTGRES_DATABASE: jrc_nico_broker_candidate_test
+          JRC_NICO_GATE_CONCURRENCY: '1'
+        run: bundle exec ruby scripts/nico-specs.rb spec/jobs/send_reply_job_nico_composition_spec.rb

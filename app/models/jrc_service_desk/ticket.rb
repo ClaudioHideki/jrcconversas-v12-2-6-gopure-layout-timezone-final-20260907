@@ -1,9 +1,12 @@
 # frozen_string_literal: true
 
 class JrcServiceDesk::Ticket < JrcServiceDesk::UnitRecord
+  include Labelable
   include JrcRelationship::SignalDispatch
   include JrcCustomers::OperationalCompanyLink
   belongs_to :requester, class_name: '::Contact', optional: false
+  belongs_to :establishment_company, class_name: 'JrcCustomers::Company', optional: true
+  validate :establishment_is_authorized_reference
   belongs_to :status, class_name: 'JrcServiceDesk::TicketStatus', optional: false
   belongs_to :priority, class_name: 'JrcServiceDesk::Priority', optional: false
   belongs_to :category, class_name: 'JrcServiceDesk::Category', optional: true
@@ -17,7 +20,8 @@ class JrcServiceDesk::Ticket < JrcServiceDesk::UnitRecord
   belongs_to :subcategory, class_name: 'JrcServiceDesk::Category', optional: true
   belongs_to :contract, class_name: 'JrcCrm::Contract', optional: true
   has_many :operational_resource_links, class_name: 'JrcServiceDesk::ResourceTicketLink', dependent: :restrict_with_error
-  has_many :operational_resources, through: :operational_resource_links, source: :operational_resource
+  has_many :active_operational_resource_links, -> { active }, class_name: 'JrcServiceDesk::ResourceTicketLink', foreign_key: :ticket_id
+  has_many :operational_resources, through: :active_operational_resource_links, source: :operational_resource
   belongs_to :lifecycle_policy_version, class_name: 'JrcServiceDesk::LifecyclePolicyVersion', optional: true
   has_many :lifecycle_transitions, class_name: 'JrcServiceDesk::LifecycleTransition', dependent: :restrict_with_error
   has_many :sla_cycles, class_name: 'JrcServiceDesk::SlaCycle', dependent: :restrict_with_error
@@ -35,7 +39,7 @@ class JrcServiceDesk::Ticket < JrcServiceDesk::UnitRecord
   has_many :ticket_conversations, class_name: 'JrcServiceDesk::TicketConversation', dependent: :restrict_with_error
 
   validates :title, presence: true, length: { maximum: 255 }
-  validates :description, presence: true, on: :create
+  validates :description, presence: true, on: [:create, :historical_migration]
   validates :origin_channel, presence: true, length: { maximum: 80 }
   validates :opened_at, presence: true
   validates :idempotency_key, presence: true, length: { maximum: 120 },
@@ -47,6 +51,13 @@ class JrcServiceDesk::Ticket < JrcServiceDesk::UnitRecord
   validate :service_answers_are_valid
 
   # No duplicated operator_company_id column, no fallback unit, no Project relation.
+  def establishment_is_authorized_reference
+    return unless establishment_company_id && (new_record? || will_save_change_to_establishment_company_id?)
+    return if JrcCustomers::EstablishmentMetadata.scope(account).exists?(id: establishment_company_id)
+
+    errors.add(:establishment_company_id, 'must be an active establishment in this account')
+  end
+
   def operator_company
     unit&.operator_company
   end
@@ -66,7 +77,8 @@ class JrcServiceDesk::Ticket < JrcServiceDesk::UnitRecord
   protected
 
   def ownership_columns
-    super + %i[impact_code urgency_code service_id created_by_membership_id idempotency_key request_fingerprint origin_channel opened_at]
+    super + %i[establishment_company_id impact_code urgency_code service_id created_by_membership_id
+               idempotency_key request_fingerprint origin_channel opened_at]
   end
 
   private

@@ -563,6 +563,12 @@
       "WORKING": "Excluindo…",
       "DELETED": "Produto excluído com sucesso.",
       "ERROR": "Não foi possível excluir o produto."
+    },
+    "CUSTOMER_MASTER_360": {
+      "EDITOR_IDENTITY": "Identificação",
+      "EDITOR_COMMUNICATION": "Comunicação",
+      "EDITOR_CLASSIFICATION": "Classificação",
+      "EDITOR_STRUCTURE": "Estrutura"
     }
   }
 }

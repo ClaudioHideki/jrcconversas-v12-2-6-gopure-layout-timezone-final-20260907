@@ -31,6 +31,9 @@ class Messages::MessageBuilder
     # When the message has no quoted content, it will just be rendered as a regular message
     # The frontend is equipped to handle this case
     process_email_content
+    # Internal callers attach authorized ticket metadata before persistence.
+    # Generic API parameters still cannot supply these attributes.
+    yield @message if block_given?
     @message.save!
     @message
   end
@@ -55,6 +58,11 @@ class Messages::MessageBuilder
     return if @attachments.blank?
 
     @attachments.each do |uploaded_attachment|
+      if uploaded_attachment.is_a?(String)
+        blob = ActiveStorage::Blob.find_signed!(uploaded_attachment)
+        actor = @user.is_a?(User) ? @user : JrcServiceDesk::OutboundAttachments.execution_user(@account.id)
+        JrcServiceDesk::OutboundAttachments.authorize_blob!(blob, user: actor, account_id: @message.account_id)
+      end
       attachment = @message.attachments.build(
         account_id: @message.account_id,
         file: uploaded_attachment

@@ -284,6 +284,7 @@ en:
         review_notes: Review Notes
   notifications:
     notification_title:
+      service_desk_clock: 'Internal Service Desk OLA alert'
       conversation_creation: 'A conversation (#%{display_id}) has been created in %{inbox_name}'
       conversation_assignment: 'A conversation (#%{display_id}) has been assigned to you'
       assigned_conversation_new_message: 'A new message is created in conversation (#%{display_id})'

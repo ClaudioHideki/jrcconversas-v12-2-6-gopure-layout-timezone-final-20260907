@@ -5,13 +5,13 @@ class Api::V1::Accounts::JrcServiceDesk::OperationalReportsController < Api::V1:
     authorize :module, :dashboard?, policy_class: ::JrcServiceDesk::ModulePolicy
     query = ::JrcServiceDesk::OperationalReportQuery.new(user_context: pundit_user, parameters: query_values)
     collection = query.collection
-    render json: base_payload.merge(unit_id: query.unit.id.to_s, report: ::JrcServiceDesk::OperationalReportMetrics.new(query).call,
+    render json: base_payload.merge(export_limits: ::JrcServiceDesk::ReportExport::FORMATS.index_with { |format| ::JrcServiceDesk::ReportExport.limit_for(format) }, unit_id: query.unit.id.to_s, report: ::JrcServiceDesk::OperationalReportMetrics.new(query).call,
                                     items: collection[:items].map { |ticket| presenter.ticket(ticket) }, meta: collection[:meta])
   end
 
   def export
     authorize :module, :dashboard?, policy_class: ::JrcServiceDesk::ModulePolicy
-    query = ::JrcServiceDesk::OperationalReportQuery.new(user_context: pundit_user, parameters: query_values)
+    query = ::JrcServiceDesk::OperationalReportQuery.new(user_context: pundit_user, parameters: query_values, permission: 'reports_export')
     raise ArgumentError, 'Narrow the export to at most 10000 tickets' if query.relation.count > 10_000
 
     headers = %w[number title opened_at unit_id service_id category_id priority_id status origin_channel company_id]

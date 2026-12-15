@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_09_220000) do
   # These extensions should be enabled to support this database
   enable_extension "pg_stat_statements"
   enable_extension "pg_trgm"
@@ -54,12 +54,15 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.bigint "agent_capacity_policy_id"
     t.boolean "crm_enabled", default: false, null: false
     t.boolean "jrc_projects_enabled", default: false, null: false
+    t.jsonb "jrc_projects_permissions", default: {}, null: false
+    t.boolean "auto_assignment_enabled", default: true, null: false
     t.index ["account_id", "id"], name: "jrc_sd_ref_account_users", unique: true
     t.index ["account_id", "user_id"], name: "uniq_user_id_per_account_id", unique: true
     t.index ["account_id"], name: "index_account_users_on_account_id"
     t.index ["agent_capacity_policy_id"], name: "index_account_users_on_agent_capacity_policy_id"
     t.index ["custom_role_id"], name: "index_account_users_on_custom_role_id"
     t.index ["user_id"], name: "index_account_users_on_user_id"
+    t.check_constraint "jsonb_typeof(jrc_projects_permissions) = 'object'::text", name: "jrc_project_permissions_object"
   end
 
   create_table "accounts", id: :serial, force: :cascade do |t|
@@ -216,6 +219,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.string "locale", default: "en", null: false
     t.string "draft_title"
     t.text "draft_content"
+    t.index ["account_id", "id"], name: "jrc_sd_article_account_ref", unique: true
     t.index ["account_id"], name: "index_articles_on_account_id"
     t.index ["associated_article_id"], name: "index_articles_on_associated_article_id"
     t.index ["author_id"], name: "index_articles_on_author_id"
@@ -867,6 +871,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.text "cached_label_list"
     t.bigint "assignee_agent_bot_id"
     t.bigint "jrc_effect_control_revision", default: 0, null: false
+    t.datetime "auto_assignment_requested_at"
     t.index ["account_id", "display_id"], name: "index_conversations_on_account_id_and_display_id", unique: true
     t.index ["account_id", "id"], name: "index_conversations_on_id_and_account_id"
     t.index ["account_id", "id"], name: "jrc_sd_ref_conversations", unique: true
@@ -878,6 +883,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["contact_inbox_id"], name: "index_conversations_on_contact_inbox_id"
     t.index ["first_reply_created_at"], name: "index_conversations_on_first_reply_created_at"
     t.index ["identifier", "account_id"], name: "index_conversations_on_identifier_and_account_id"
+    t.index ["inbox_id", "id"], name: "index_conversations_on_pending_auto_assignment", where: "((auto_assignment_requested_at IS NOT NULL) AND (assignee_id IS NULL) AND (status = 0))"
     t.index ["inbox_id"], name: "index_conversations_on_inbox_id"
     t.index ["priority"], name: "index_conversations_on_priority"
     t.index ["status", "account_id"], name: "index_conversations_on_status_and_account_id"
@@ -1334,6 +1340,35 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.check_constraint "business_unit_id IS NULL OR issuer_company_id IS NOT NULL", name: "jrc_ap_requests_scope"
   end
 
+  create_table "jrc_broker_history_receipts", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "inbox_id", null: false
+    t.bigint "contact_id", null: false
+    t.bigint "conversation_id", null: false
+    t.bigint "message_id"
+    t.uuid "receipt_id", null: false
+    t.uuid "organization_id", null: false
+    t.uuid "integration_id", null: false
+    t.uuid "history_account_identity", null: false
+    t.uuid "source_id", null: false
+    t.uuid "broker_conversation_id", null: false
+    t.string "record_kind", null: false
+    t.string "request_hash", limit: 64, null: false
+    t.jsonb "recipient", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.jsonb "origin_context"
+    t.index ["account_id", "inbox_id", "integration_id", "history_account_identity", "record_kind", "source_id"], name: "jrc_broker_history_fact_identity", unique: true
+    t.index ["account_id", "message_id"], name: "jrc_broker_history_message_identity", unique: true, where: "(message_id IS NOT NULL)"
+    t.index ["account_id"], name: "index_jrc_broker_history_receipts_on_account_id"
+    t.index ["contact_id"], name: "index_jrc_broker_history_receipts_on_contact_id"
+    t.index ["conversation_id"], name: "index_jrc_broker_history_receipts_on_conversation_id"
+    t.index ["inbox_id"], name: "index_jrc_broker_history_receipts_on_inbox_id"
+    t.index ["message_id"], name: "index_jrc_broker_history_receipts_on_message_id"
+    t.index ["receipt_id"], name: "index_jrc_broker_history_receipts_on_receipt_id", unique: true
+    t.check_constraint "record_kind::text = 'CHAT'::text AND message_id IS NULL OR record_kind::text = 'MESSAGE'::text AND message_id IS NOT NULL", name: "jrc_broker_history_receipt_kind"
+    t.check_constraint "request_hash::text ~ '^[a-f0-9]{64}$'::text", name: "jrc_broker_history_hash"
+  end
+
   create_table "jrc_broker_inbox_bindings", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.bigint "inbox_id", null: false
@@ -1367,6 +1402,68 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["account_id"], name: "index_jrc_broker_integrations_on_account_id", unique: true
     t.index ["broker_origin", "organization_id"], name: "jrc_broker_remote_org_unique", unique: true
     t.check_constraint "destination_revision > 0", name: "jrc_broker_revision_positive"
+  end
+
+  create_table "jrc_broker_live_receipts", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "inbox_id", null: false
+    t.bigint "user_id"
+    t.bigint "access_token_id"
+    t.string "access_token_sha256", limit: 64, null: false
+    t.bigint "message_id"
+    t.bigint "blob_id"
+    t.uuid "organization_id", null: false
+    t.uuid "integration_id", null: false
+    t.uuid "instance_id", null: false
+    t.uuid "broker_message_id", null: false
+    t.bigint "destination_revision", null: false
+    t.bigint "conversation_id", null: false
+    t.jsonb "envelope", null: false
+    t.string "request_hash", limit: 64, null: false
+    t.string "state", null: false
+    t.datetime "published_at"
+    t.binary "staged_bytes"
+    t.integer "attempts", default: 0, null: false
+    t.datetime "next_attempt_at", default: -> { "CURRENT_TIMESTAMP" }, null: false
+    t.string "last_error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["access_token_id"], name: "index_jrc_broker_live_receipts_on_access_token_id"
+    t.index ["account_id", "inbox_id", "organization_id", "integration_id", "instance_id", "broker_message_id"], name: "jrc_live_receive_identity", unique: true
+    t.index ["account_id"], name: "index_jrc_broker_live_receipts_on_account_id"
+    t.index ["blob_id"], name: "index_jrc_broker_live_receipts_on_blob_id"
+    t.index ["inbox_id"], name: "index_jrc_broker_live_receipts_on_inbox_id"
+    t.index ["message_id"], name: "index_jrc_broker_live_receipts_on_message_id"
+    t.index ["message_id"], name: "jrc_live_message", unique: true, where: "(message_id IS NOT NULL)"
+    t.index ["next_attempt_at"], name: "jrc_live_pending", where: "((state)::text = 'MEDIA_PENDING'::text)"
+    t.index ["user_id"], name: "index_jrc_broker_live_receipts_on_user_id"
+    t.check_constraint "request_hash::text ~ '^[a-f0-9]{64}$'::text AND access_token_sha256::text ~ '^[a-f0-9]{64}$'::text AND destination_revision > 0 AND conversation_id > 0 AND attempts >= 0", name: "jrc_live_identity_bounds"
+    t.check_constraint "state::text = 'MEDIA_PENDING'::text AND message_id IS NULL AND blob_id IS NOT NULL AND staged_bytes IS NOT NULL AND published_at IS NULL AND octet_length(staged_bytes) >= 1 AND octet_length(staged_bytes) <= 16777216 OR state::text = 'PERSISTED'::text AND message_id IS NOT NULL AND staged_bytes IS NULL", name: "jrc_live_custody"
+  end
+
+  create_table "jrc_broker_webhook_obligations", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "message_id", null: false
+    t.bigint "inbox_id", null: false
+    t.bigint "binding_id", null: false
+    t.string "integration_id", null: false
+    t.string "instance_id", null: false
+    t.text "url", null: false
+    t.jsonb "payload", null: false
+    t.uuid "delivery_id", default: -> { "gen_random_uuid()" }, null: false
+    t.string "state", default: "pending", null: false
+    t.integer "attempts", default: 0, null: false
+    t.datetime "available_at", default: -> { "CURRENT_TIMESTAMP" }, null: false
+    t.uuid "lease_token"
+    t.datetime "lease_until"
+    t.string "last_error_code"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_jrc_broker_webhook_obligations_on_account_id"
+    t.index ["delivery_id"], name: "index_jrc_broker_webhook_obligations_on_delivery_id", unique: true
+    t.index ["message_id"], name: "index_jrc_broker_webhook_obligations_on_message_id", unique: true
+    t.index ["state", "available_at"], name: "idx_jrc_broker_obligations_due"
+    t.check_constraint "(state::text = ANY (ARRAY['pending'::character varying, 'running'::character varying, 'delivered'::character varying, 'rejected'::character varying, 'failed'::character varying]::text[])) AND attempts >= 0", name: "jrc_broker_obligation_state"
   end
 
   create_table "jrc_campaign_blacklists", force: :cascade do |t|
@@ -1473,6 +1570,8 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.string "kind"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "source_key"
+    t.index ["account_id", "source_key"], name: "idx_campaign_template_media_source", unique: true, where: "(source_key IS NOT NULL)"
     t.index ["account_id"], name: "index_jrc_campaign_media_assets_on_account_id"
     t.index ["created_by_id"], name: "index_jrc_campaign_media_assets_on_created_by_id"
   end
@@ -1540,6 +1639,21 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["created_by_id"], name: "index_jrc_campaign_sanitized_lists_on_created_by_id"
   end
 
+  create_table "jrc_campaign_status_events", force: :cascade do |t|
+    t.bigint "inbox_id", null: false
+    t.string "external_id", null: false
+    t.string "status", null: false
+    t.string "fingerprint", null: false
+    t.jsonb "provider_errors", default: [], null: false
+    t.datetime "occurred_at", null: false
+    t.datetime "matched_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["inbox_id", "external_id"], name: "idx_campaign_status_wamid"
+    t.index ["inbox_id", "fingerprint"], name: "idx_campaign_status_idempotency", unique: true
+    t.index ["inbox_id"], name: "index_jrc_campaign_status_events_on_inbox_id"
+  end
+
   create_table "jrc_campaign_steps", force: :cascade do |t|
     t.bigint "campaign_id", null: false
     t.integer "position", default: 0, null: false
@@ -1597,8 +1711,15 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.jsonb "metadata", default: {}, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.datetime "accepted_at"
+    t.datetime "sent_at"
+    t.datetime "delivered_at"
+    t.datetime "read_at"
+    t.datetime "failed_at"
+    t.string "error_code"
     t.index ["account_id", "idempotency_key"], name: "idx_jrc_campaign_test_idempotency", unique: true
     t.index ["account_id"], name: "index_jrc_campaign_test_deliveries_on_account_id"
+    t.index ["inbox_id", "external_id"], name: "idx_campaign_test_wamid"
     t.index ["inbox_id"], name: "index_jrc_campaign_test_deliveries_on_inbox_id"
     t.index ["requested_by_id"], name: "index_jrc_campaign_test_deliveries_on_requested_by_id"
   end
@@ -2917,6 +3038,24 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.check_constraint "structure_managed = false OR scope::text = 'GROUP'::text AND company_id IS NULL AND business_unit_id IS NULL OR scope::text = 'COMPANY'::text AND company_id IS NOT NULL AND business_unit_id IS NULL OR scope::text = 'BUSINESS_UNIT'::text AND business_unit_id IS NOT NULL", name: "jrc_crm_user_scope_shape"
   end
 
+  create_table "jrc_customer_segment_overrides", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "taxonomy_id", null: false
+    t.bigint "company_id"
+    t.integer "contact_id"
+    t.string "mode", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_jrc_customer_segment_overrides_on_account_id"
+    t.index ["company_id"], name: "index_jrc_customer_segment_overrides_on_company_id"
+    t.index ["contact_id"], name: "index_jrc_customer_segment_overrides_on_contact_id"
+    t.index ["taxonomy_id", "company_id"], name: "customer_segment_company_override", unique: true, where: "(company_id IS NOT NULL)"
+    t.index ["taxonomy_id", "contact_id"], name: "customer_segment_contact_override", unique: true, where: "(contact_id IS NOT NULL)"
+    t.index ["taxonomy_id"], name: "index_jrc_customer_segment_overrides_on_taxonomy_id"
+    t.check_constraint "(company_id IS NULL) <> (contact_id IS NULL)", name: "customer_segment_override_subject"
+    t.check_constraint "mode::text = ANY (ARRAY['include'::character varying, 'exclude'::character varying]::text[])", name: "customer_segment_override_mode"
+  end
+
   create_table "jrc_customer_taxonomies", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.string "kind", null: false
@@ -2925,9 +3064,14 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.integer "position", default: 0, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.text "description"
+    t.string "selection_mode", default: "classification", null: false
+    t.jsonb "criteria", default: {"match" => "all", "rules" => []}, null: false
+    t.string "modules", default: [], null: false, array: true
     t.index "account_id, kind, lower((name)::text)", name: "idx_jrc_customer_taxonomies_unique", unique: true
     t.index ["account_id", "kind", "active", "position"], name: "idx_jrc_customer_taxonomies_directory"
     t.check_constraint "kind::text = 'segment'::text", name: "jrc_customer_taxonomy_kind"
+    t.check_constraint "selection_mode::text = ANY (ARRAY['classification'::character varying, 'dynamic'::character varying]::text[])", name: "customer_segment_selection_mode"
   end
 
   create_table "jrc_flow_connections", force: :cascade do |t|
@@ -3282,6 +3426,84 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["created_by_id"], name: "index_jrc_flows_on_created_by_id"
   end
 
+  create_table "jrc_migration_batches", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "created_by_id", null: false
+    t.bigint "accepted_by_id"
+    t.string "source", null: false
+    t.string "domain", null: false
+    t.string "status", default: "staged", null: false
+    t.integer "version", default: 1, null: false
+    t.jsonb "field_mapping", default: {}, null: false
+    t.string "source_digest", null: false
+    t.string "file_name"
+    t.jsonb "summary", default: {}, null: false
+    t.jsonb "reconciliation", default: {}, null: false
+    t.datetime "executed_at"
+    t.datetime "accepted_at"
+    t.text "acceptance_note"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["accepted_by_id"], name: "index_jrc_migration_batches_on_accepted_by_id"
+    t.index ["account_id", "id"], name: "index_jrc_migration_batches_on_account_id_and_id", unique: true
+    t.index ["account_id"], name: "index_jrc_migration_batches_on_account_id"
+    t.index ["created_by_id"], name: "index_jrc_migration_batches_on_created_by_id"
+  end
+
+  create_table "jrc_migration_events", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "batch_id", null: false
+    t.bigint "user_id"
+    t.string "action", null: false
+    t.jsonb "metadata", default: {}, null: false
+    t.datetime "occurred_at", null: false
+    t.datetime "created_at", default: -> { "CURRENT_TIMESTAMP" }, null: false
+    t.index ["account_id", "batch_id", "id"], name: "jrc_migration_event_history"
+    t.index ["account_id"], name: "index_jrc_migration_events_on_account_id"
+    t.index ["user_id"], name: "index_jrc_migration_events_on_user_id"
+  end
+
+  create_table "jrc_migration_items", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "batch_id", null: false
+    t.string "legacy_id", null: false
+    t.jsonb "raw_data", null: false
+    t.jsonb "normalized_data", default: {}, null: false
+    t.string "source_digest", null: false
+    t.string "decision"
+    t.string "status", default: "staged", null: false
+    t.string "error_code"
+    t.jsonb "validation_errors", default: [], null: false
+    t.bigint "target_id"
+    t.string "target_digest"
+    t.jsonb "before_data", default: {}, null: false
+    t.datetime "migrated_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_jrc_migration_items_on_account_id"
+    t.index ["batch_id", "legacy_id"], name: "index_jrc_migration_items_on_batch_id_and_legacy_id", unique: true
+  end
+
+  create_table "jrc_migration_mappings", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "batch_id", null: false
+    t.string "source", null: false
+    t.string "domain", null: false
+    t.string "legacy_id", null: false
+    t.bigint "target_id", null: false
+    t.string "source_digest", null: false
+    t.string "target_digest", null: false
+    t.datetime "source_updated_at", null: false
+    t.datetime "accepted_at"
+    t.bigint "accepted_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["accepted_by_id"], name: "index_jrc_migration_mappings_on_accepted_by_id"
+    t.index ["account_id", "domain", "target_id"], name: "jrc_migration_target"
+    t.index ["account_id", "source", "domain", "legacy_id"], name: "jrc_migration_source_identity", unique: true
+    t.index ["account_id"], name: "index_jrc_migration_mappings_on_account_id"
+  end
+
   create_table "jrc_nico_broker_send_operations", force: :cascade do |t|
     t.bigint "command_id"
     t.bigint "user_id"
@@ -3607,7 +3829,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["activity_id"], name: "index_jrc_nico_proposals_on_activity_id"
     t.index ["run_id"], name: "index_jrc_nico_proposals_on_run_id"
     t.index ["user_id"], name: "index_jrc_nico_proposals_on_user_id"
-    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'executed'::character varying::text])", name: "nico_proposal_status"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'executed'::character varying]::text[])", name: "nico_proposal_status"
   end
 
   create_table "jrc_nico_runs", force: :cascade do |t|
@@ -3636,7 +3858,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["conversation_id"], name: "index_jrc_nico_runs_on_conversation_id"
     t.index ["user_id"], name: "index_jrc_nico_runs_on_user_id"
     t.check_constraint "reserved_tokens >= 0", name: "nico_nonnegative_reservation"
-    t.check_constraint "status::text = ANY (ARRAY['queued'::character varying::text, 'running'::character varying::text, 'completed'::character varying::text, 'failed'::character varying::text, 'cancelled'::character varying::text])", name: "nico_run_status"
+    t.check_constraint "status::text = ANY (ARRAY['queued'::character varying, 'running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying]::text[])", name: "nico_run_status"
   end
 
   create_table "jrc_nico_sessions", force: :cascade do |t|
@@ -4486,6 +4708,17 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["project_id"], name: "index_jrc_relationship_success_plans_on_project_id"
   end
 
+  create_table "jrc_relationship_survey_company_policies", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "company_id", null: false
+    t.bigint "approved_by_id", null: false
+    t.boolean "transactional", default: false, null: false
+    t.string "approval_reference", limit: 240, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "company_id"], name: "rel_survey_company_policy", unique: true
+  end
+
   create_table "jrc_relationship_survey_definitions", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.string "name", null: false
@@ -4515,8 +4748,30 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.datetime "evaluated_at", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "closure_event_id"
+    t.index ["account_id", "closure_event_id"], name: "rel_survey_closure_event", unique: true, where: "(closure_event_id IS NOT NULL)"
     t.index ["account_id", "evaluation_key"], name: "rel_survey_decision_identity", unique: true
     t.index ["account_id"], name: "index_jrc_relationship_survey_dispatch_decisions_on_account_id"
+  end
+
+  create_table "jrc_relationship_survey_model_drafts", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "definition_id"
+    t.bigint "creator_id", null: false
+    t.string "code", limit: 32, null: false
+    t.jsonb "payload", default: {}, null: false
+    t.jsonb "published_payload", default: {}, null: false
+    t.integer "lock_version", default: 0, null: false
+    t.string "publication_key", limit: 100
+    t.string "publication_digest", limit: 64
+    t.datetime "published_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "unit_id", "code"], name: "idx_sd_survey_model_code", unique: true
+    t.index ["account_id"], name: "index_jrc_relationship_survey_model_drafts_on_account_id"
+    t.index ["creator_id"], name: "index_jrc_relationship_survey_model_drafts_on_creator_id"
+    t.index ["definition_id"], name: "idx_sd_survey_model_definition", unique: true
   end
 
   create_table "jrc_relationship_survey_rules", force: :cascade do |t|
@@ -4531,6 +4786,8 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.jsonb "settings", default: {}, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "automatic_unit_id"
+    t.index ["account_id", "automatic_unit_id"], name: "rel_survey_automatic_unit", unique: true, where: "(automatic_unit_id IS NOT NULL)"
     t.index ["account_id"], name: "index_jrc_relationship_survey_rules_on_account_id"
   end
 
@@ -4555,7 +4812,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.integer "lock_version", default: 0, null: false
     t.string "kind", default: "nps", null: false
     t.string "token_digest", null: false
-    t.datetime "expires_at", null: false
+    t.datetime "expires_at"
     t.datetime "responded_at"
     t.integer "score"
     t.text "comment"
@@ -4591,12 +4848,118 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.text "treatment_cause"
     t.datetime "treated_at"
     t.integer "attempts", default: 0, null: false
+    t.boolean "automatic_service_desk", default: false, null: false
+    t.datetime "link_revoked_at"
     t.index ["account_id", "assignment_id"], name: "surveys_rel_scope"
+    t.index ["account_id", "source_id", "cycle_key"], name: "rel_survey_automatic_cycle", unique: true, where: "automatic_service_desk"
     t.index ["account_id", "source_type", "source_id", "cycle_key", "rule_id", "rule_version"], name: "rel_survey_origin_cycle_rule", unique: true, where: "(source_type IS NOT NULL)"
     t.index ["account_id", "status", "scheduled_at"], name: "rel_survey_dispatch_queue"
     t.index ["account_id"], name: "index_jrc_relationship_surveys_on_account_id"
     t.index ["owner_id"], name: "index_jrc_relationship_surveys_on_owner_id"
     t.index ["token_digest"], name: "index_jrc_relationship_surveys_on_token_digest", unique: true
+    t.check_constraint "expires_at IS NOT NULL AND NOT automatic_service_desk OR expires_at IS NULL AND automatic_service_desk AND NOT source_type::text IS DISTINCT FROM 'JrcServiceDesk::Ticket'::text AND execution_member_id IS NULL", name: "rel_survey_automatic_expiry"
+  end
+
+  create_table "jrc_service_desk_asset_categories", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "parent_id"
+    t.string "name", limit: 100, null: false
+    t.text "description"
+    t.string "icon", default: "box", null: false
+    t.string "color", default: "blue", null: false
+    t.string "tracking", default: "individual", null: false
+    t.integer "position", default: 0, null: false
+    t.boolean "active", default: true, null: false
+    t.jsonb "field_definitions", default: [], null: false
+    t.integer "lock_version", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.jsonb "status_transitions", default: {}, null: false
+    t.index ["account_id", "unit_id", "name"], name: "jrc_sd_asset_category_name", unique: true
+    t.index ["parent_id"], name: "index_jrc_service_desk_asset_categories_on_parent_id"
+  end
+
+  create_table "jrc_service_desk_asset_import_batches", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.string "filename", limit: 255, null: false
+    t.string "digest", limit: 64, null: false
+    t.jsonb "result", default: {}, null: false
+    t.datetime "reversed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "unit_id", "id"], name: "jrc_sd_asset_import_batch_scope"
+  end
+
+  create_table "jrc_service_desk_automation_drafts", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "account_user_id", null: false
+    t.string "kind", null: false
+    t.string "code", null: false
+    t.jsonb "payload", default: {}, null: false
+    t.integer "lock_version", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "unit_id", "account_user_id", "kind", "code"], name: "jrc_sd_draft_identity", unique: true
+  end
+
+  create_table "jrc_service_desk_automation_publications", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "published_by_membership_id", null: false
+    t.string "kind", null: false
+    t.string "code", null: false
+    t.string "name", null: false
+    t.text "description", default: "", null: false
+    t.bigint "service_id"
+    t.integer "version", null: false
+    t.boolean "enabled", default: false, null: false
+    t.jsonb "definition", null: false
+    t.jsonb "native_versions", null: false
+    t.string "digest", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.index ["account_id", "unit_id", "id"], name: "jrc_sd_automation_publication_scope", unique: true
+    t.index ["account_id", "unit_id", "kind", "code", "version"], name: "jrc_sd_automation_publication_version", unique: true
+    t.check_constraint "(kind::text = ANY (ARRAY['lifecycle'::character varying, 'operational'::character varying]::text[])) AND version > 0", name: "jrc_sd_automation_publication_kind"
+  end
+
+  create_table "jrc_service_desk_case_links", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "incident_id", null: false
+    t.bigint "ticket_id"
+    t.bigint "related_incident_id"
+    t.bigint "created_by_membership_id", null: false
+    t.boolean "active", default: true, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["incident_id", "related_incident_id"], name: "jrc_sd_case_incident_unique", unique: true, where: "(related_incident_id IS NOT NULL)"
+    t.index ["incident_id", "ticket_id"], name: "jrc_sd_case_ticket_unique", unique: true, where: "(ticket_id IS NOT NULL)"
+    t.index ["related_incident_id", "active"], name: "jrc_sd_case_problem_reverse"
+    t.index ["ticket_id", "active"], name: "jrc_sd_case_ticket_reverse"
+    t.check_constraint "(ticket_id IS NULL) <> (related_incident_id IS NULL)", name: "jrc_sd_case_link_one_target"
+    t.check_constraint "related_incident_id IS NULL OR related_incident_id <> incident_id", name: "jrc_sd_case_no_self_link"
+  end
+
+  create_table "jrc_service_desk_case_resource_links", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "incident_id", null: false
+    t.bigint "created_by_membership_id", null: false
+    t.bigint "project_id"
+    t.bigint "task_id"
+    t.bigint "article_id"
+    t.bigint "approval_request_id"
+    t.boolean "active", default: true, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["incident_id", "approval_request_id"], name: "jrc_sd_case_resource_approval_request_id_unique", unique: true, where: "(approval_request_id IS NOT NULL)"
+    t.index ["incident_id", "article_id"], name: "jrc_sd_case_resource_article_id_unique", unique: true, where: "(article_id IS NOT NULL)"
+    t.index ["incident_id", "task_id"], name: "jrc_sd_case_resource_task_id_unique", unique: true, where: "(task_id IS NOT NULL)"
+    t.check_constraint "(\nCASE\n    WHEN task_id IS NOT NULL THEN 1\n    ELSE 0\nEND +\nCASE\n    WHEN article_id IS NOT NULL THEN 1\n    ELSE 0\nEND +\nCASE\n    WHEN approval_request_id IS NOT NULL THEN 1\n    ELSE 0\nEND) = 1", name: "jrc_sd_case_resource_one_target"
+    t.check_constraint "(task_id IS NULL) = (project_id IS NULL)", name: "jrc_sd_case_resource_project_task"
   end
 
   create_table "jrc_service_desk_categories", force: :cascade do |t|
@@ -4615,6 +4978,39 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["account_id", "unit_id", "id"], name: "jrc_sd_categories_scope_ref", unique: true
     t.check_constraint "btrim(code::text) <> ''::text AND btrim(name::text) <> ''::text", name: "jrc_sd_categories_names"
     t.check_constraint "parent_id IS NULL OR parent_id <> id", name: "jrc_sd_r3_category_not_self"
+  end
+
+  create_table "jrc_service_desk_clock_alert_deliveries", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "ticket_id", null: false
+    t.bigint "ticket_event_id", null: false
+    t.bigint "recipient_account_user_id", null: false
+    t.bigint "notification_id"
+    t.string "channel", null: false
+    t.string "state", default: "queued", null: false
+    t.string "reason"
+    t.integer "attempts", default: 0, null: false
+    t.datetime "dispatch_started_at"
+    t.datetime "accepted_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ticket_event_id", "recipient_account_user_id", "channel"], name: "jrc_sd_clock_alert_once", unique: true
+  end
+
+  create_table "jrc_service_desk_incident_entries", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "incident_id", null: false
+    t.bigint "actor_membership_id", null: false
+    t.string "event_type", limit: 60, null: false
+    t.text "body"
+    t.jsonb "data", default: {}, null: false
+    t.string "idempotency_key", limit: 120, null: false
+    t.string "request_fingerprint", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.index ["account_id", "unit_id", "incident_id", "actor_membership_id", "idempotency_key"], name: "jrc_sd_case_entry_request_unique", unique: true
+    t.index ["incident_id", "created_at", "id"], name: "jrc_sd_case_timeline_idx"
   end
 
   create_table "jrc_service_desk_incidents", force: :cascade do |t|
@@ -4639,8 +5035,16 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.datetime "updated_at", null: false
     t.string "resource_kind", default: "incident", null: false
     t.bigint "owner_membership_id"
+    t.bigint "service_id"
+    t.bigint "category_id"
+    t.datetime "closed_at"
+    t.jsonb "details", default: {}, null: false
+    t.bigint "approval_issuer_company_id"
+    t.bigint "approval_business_unit_id"
     t.index ["account_id", "unit_id", "created_by_membership_id", "idempotency_key"], name: "jrc_sd_incident_request_unique", unique: true
     t.index ["account_id", "unit_id", "id"], name: "jrc_sd_incident_scope_ref", unique: true
+    t.index ["account_id", "unit_id", "resource_kind", "status", "created_at"], name: "jrc_sd_case_board_idx"
+    t.check_constraint "jsonb_typeof(details) = 'object'::text", name: "jrc_sd_case_details_object"
     t.check_constraint "resource_kind::text = ANY (ARRAY['incident'::character varying, 'problem'::character varying]::text[])", name: "jrc_sd_r3_incident_kind"
   end
 
@@ -4747,11 +5151,13 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.string "request_fingerprint"
     t.datetime "read_at"
     t.datetime "reconciled_at"
+    t.bigint "recipient_contact_id"
+    t.datetime "not_before"
     t.index "ticket_event_id, channel, COALESCE(recipient, ''::character varying), attempt_number", name: "jrc_sd_event_recipient_attempt_unique", unique: true, where: "(ticket_event_id IS NOT NULL)"
+    t.index "ticket_note_id, channel, COALESCE(recipient_contact_id, (0)::bigint), attempt_number", name: "jrc_sd_note_recipient_attempt_unique", unique: true, where: "(ticket_note_id IS NOT NULL)"
     t.index ["account_id", "unit_id", "execution_membership_id", "request_key"], name: "jrc_sd_delivery_manual_request_unique", unique: true, where: "(request_key IS NOT NULL)"
     t.index ["account_id", "unit_id", "ticket_id", "id"], name: "jrc_sd_r2_delivery_scope_ref", unique: true
     t.index ["account_id", "unit_id", "ticket_id", "id"], name: "notification_deliveries_scope_ref", unique: true
-    t.index ["ticket_note_id", "channel", "attempt_number"], name: "jrc_sd_note_channel_attempt_unique", unique: true, where: "(ticket_note_id IS NOT NULL)"
     t.check_constraint "(ticket_note_id IS NULL) <> (ticket_event_id IS NULL)", name: "jrc_sd_delivery_one_origin"
     t.check_constraint "attempt_number > 0", name: "jrc_sd_delivery_attempt_positive"
     t.check_constraint "original_delivery_id IS NULL OR original_delivery_id <> id", name: "jrc_sd_delivery_original_distinct"
@@ -4772,6 +5178,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.datetime "created_at", null: false
     t.bigint "ticket_type_id"
     t.bigint "service_id"
+    t.string "display_name", limit: 255
+    t.text "description"
+    t.jsonb "settings", default: {}, null: false
     t.index "account_id, unit_id, event_type, channel, COALESCE(ticket_type_id, (0)::bigint), COALESCE(service_id, (0)::bigint), version", name: "jrc_sd_r3_notification_scoped_version", unique: true
     t.index ["account_id", "unit_id", "id"], name: "jrc_sd_notification_policy_scope_ref", unique: true
   end
@@ -4796,8 +5205,13 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "escalation_snapshot", default: {}, null: false
+    t.string "kind", default: "queue_residence", null: false
+    t.uuid "entry_key", default: -> { "gen_random_uuid()" }, null: false
+    t.bigint "queue_policy_version_id"
+    t.jsonb "calendar_snapshot", default: {}, null: false
     t.index ["account_id", "unit_id", "ticket_id", "id"], name: "ola_clocks_scope_ref", unique: true
-    t.index ["account_id", "unit_id", "ticket_id"], name: "jrc_sd_ola_active_unique", unique: true, where: "((state)::text = ANY ((ARRAY['running'::character varying, 'paused'::character varying])::text[]))"
+    t.index ["account_id", "unit_id", "ticket_id", "kind"], name: "jrc_sd_ola_active_kind_unique", unique: true, where: "((state)::text = ANY ((ARRAY['running'::character varying, 'paused'::character varying])::text[]))"
+    t.check_constraint "kind::text = ANY (ARRAY['queue_residence'::character varying, 'first_response'::character varying, 'update'::character varying, 'resolution'::character varying]::text[])", name: "jrc_sd_ola_kind"
   end
 
   create_table "jrc_service_desk_operational_resources", force: :cascade do |t|
@@ -4822,10 +5236,18 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.integer "lock_version", default: 0, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "asset_category_id"
+    t.jsonb "custom_values", default: {}, null: false
+    t.string "operational_status"
+    t.integer "physical_quantity", default: 1, null: false
+    t.bigint "asset_import_batch_id"
     t.index ["account_id", "unit_id", "created_by_membership_id", "idempotency_key"], name: "jrc_sd_r3_resource_request", unique: true
     t.index ["account_id", "unit_id", "id"], name: "jrc_sd_r3_resource_scope", unique: true
     t.index ["account_id", "unit_id", "resource_kind", "code"], name: "jrc_sd_r3_resource_code", unique: true, where: "(code IS NOT NULL)"
+    t.index ["asset_category_id"], name: "jrc_sd_resource_asset_category"
+    t.index ["asset_import_batch_id"], name: "jrc_sd_resource_import_batch"
     t.check_constraint "(resource_kind::text = ANY (ARRAY['change'::character varying, 'asset'::character varying]::text[])) AND (priority::text = ANY (ARRAY['low'::character varying, 'normal'::character varying, 'high'::character varying, 'critical'::character varying]::text[]))", name: "jrc_sd_r3_resource_values"
+    t.check_constraint "physical_quantity >= 0", name: "jrc_sd_asset_quantity_nonnegative"
     t.check_constraint "planned_end_at IS NULL OR planned_start_at IS NOT NULL AND planned_end_at > planned_start_at", name: "jrc_sd_r3_resource_window"
     t.check_constraint "resource_kind::text = 'change'::text AND (state::text = ANY (ARRAY['requested'::character varying, 'planned'::character varying, 'approved'::character varying, 'in_progress'::character varying, 'completed'::character varying, 'cancelled'::character varying]::text[])) OR resource_kind::text = 'asset'::text AND (state::text = ANY (ARRAY['active'::character varying, 'inactive'::character varying, 'retired'::character varying]::text[]))", name: "jrc_sd_r3_resource_state"
   end
@@ -4858,6 +5280,29 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.index ["account_id", "code"], name: "jrc_sd_operator_code", unique: true
     t.index ["account_id", "id"], name: "jrc_sd_operator_ref", unique: true
     t.check_constraint "btrim(code::text) <> ''::text AND btrim(name::text) <> ''::text", name: "jrc_sd_operator_companies_names"
+  end
+
+  create_table "jrc_service_desk_portal_grants", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "company_id", null: false
+    t.bigint "contact_id", null: false
+    t.bigint "inbox_id", null: false
+    t.bigint "contact_inbox_id", null: false
+    t.bigint "granted_by_id", null: false
+    t.boolean "active", default: false, null: false
+    t.string "role", default: "requester", null: false
+    t.jsonb "visible_contact_ids", default: [], null: false
+    t.boolean "expose_sla", default: false, null: false
+    t.datetime "expires_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.jsonb "establishment_ids", default: [], null: false
+    t.index ["user_id", "account_id", "company_id", "contact_inbox_id"], name: "jrc_sd_pg_identity", unique: true
+    t.index ["user_id", "active"], name: "jrc_sd_pg_access"
+    t.check_constraint "jsonb_typeof(establishment_ids) = 'array'::text AND jsonb_array_length(establishment_ids) <= 1000", name: "jrc_sd_grant_establishments"
+    t.check_constraint "jsonb_typeof(visible_contact_ids) = 'array'::text AND jsonb_array_length(visible_contact_ids) <= 100", name: "jrc_sd_pg_visible_contacts"
+    t.check_constraint "role::text = ANY (ARRAY['requester'::character varying, 'manager'::character varying, 'organization_admin'::character varying]::text[])", name: "jrc_sd_pg_role"
   end
 
   create_table "jrc_service_desk_portal_requests", force: :cascade do |t|
@@ -4896,6 +5341,19 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.check_constraint "btrim(code::text) <> ''::text AND btrim(name::text) <> ''::text", name: "jrc_sd_priorities_names"
   end
 
+  create_table "jrc_service_desk_queue_policy_versions", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "queue_id", null: false
+    t.bigint "published_by_membership_id", null: false
+    t.integer "version", null: false
+    t.jsonb "definition", null: false
+    t.string "digest", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.index ["account_id", "unit_id", "id"], name: "jrc_sd_queue_policy_scope", unique: true
+    t.index ["queue_id", "version"], name: "jrc_sd_queue_policy_version_unique", unique: true
+  end
+
   create_table "jrc_service_desk_queues", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.bigint "unit_id", null: false
@@ -4912,11 +5370,62 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.string "ola_time_basis"
     t.boolean "ola_pause_waiting", default: false, null: false
     t.jsonb "ola_escalation_policy", default: {}, null: false
+    t.jsonb "ola_targets", default: {}, null: false
+    t.jsonb "ola_calendar", default: {}, null: false
+    t.bigint "current_policy_version_id"
     t.index ["account_id", "team_id"], name: "jrc_sd_queue_team"
     t.index ["account_id", "unit_id", "active"], name: "jrc_sd_queues_active"
     t.index ["account_id", "unit_id", "code"], name: "jrc_sd_queues_code", unique: true
     t.index ["account_id", "unit_id", "id"], name: "jrc_sd_queues_scope_ref", unique: true
     t.check_constraint "btrim(code::text) <> ''::text AND btrim(name::text) <> ''::text", name: "jrc_sd_queues_names"
+  end
+
+  create_table "jrc_service_desk_reply_identities", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "ticket_id", null: false
+    t.bigint "requester_id", null: false
+    t.bigint "recipient_id", null: false
+    t.bigint "inbox_id", null: false
+    t.bigint "conversation_id"
+    t.bigint "confirmed_by_membership_id", null: false
+    t.bigint "revoked_by_membership_id"
+    t.string "channel", null: false
+    t.string "address", null: false
+    t.jsonb "scope_snapshot", null: false
+    t.string "fingerprint", null: false
+    t.string "origin", null: false
+    t.text "reason", null: false
+    t.datetime "revoked_at"
+    t.text "revocation_reason"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "unit_id", "ticket_id"], name: "sd_reply_identity_ticket_scope"
+    t.index ["ticket_id", "inbox_id"], name: "sd_reply_identity_active_inbox", unique: true, where: "(revoked_at IS NULL)"
+    t.check_constraint "(revoked_at IS NULL) = (revoked_by_membership_id IS NULL) AND (revoked_at IS NULL) = (revocation_reason IS NULL)", name: "sd_reply_identity_revoke_complete"
+    t.check_constraint "channel::text = ANY (ARRAY['whatsapp'::character varying, 'email'::character varying]::text[])", name: "sd_reply_identity_channel"
+  end
+
+  create_table "jrc_service_desk_report_exports", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "account_user_id", null: false
+    t.string "format", null: false
+    t.string "state", default: "queued", null: false
+    t.jsonb "filters", default: {}, null: false
+    t.jsonb "metadata", default: {}, null: false
+    t.integer "record_count"
+    t.integer "expected_count", null: false
+    t.string "authorization_signature"
+    t.string "error_code"
+    t.datetime "observed_at"
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "account_user_id", "created_at"], name: "jrc_sd_report_exports_owner"
+    t.index ["account_id"], name: "index_jrc_service_desk_report_exports_on_account_id"
+    t.index ["account_user_id"], name: "index_jrc_service_desk_report_exports_on_account_user_id"
+    t.index ["unit_id"], name: "index_jrc_service_desk_report_exports_on_unit_id"
   end
 
   create_table "jrc_service_desk_resource_ticket_links", force: :cascade do |t|
@@ -5139,6 +5648,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.bigint "previous_note_id"
     t.text "publication_reason"
     t.jsonb "notification_conversations", default: {}, null: false
+    t.jsonb "notification_context", default: {}, null: false
     t.index ["account_id", "unit_id", "author_membership_id"], name: "jrc_sd_note_author"
     t.index ["account_id", "unit_id", "ticket_id", "author_membership_id", "idempotency_key"], name: "jrc_sd_note_idempotency", unique: true
     t.index ["account_id", "unit_id", "ticket_id", "created_at", "id"], name: "jrc_sd_notes_timeline"
@@ -5246,7 +5756,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.jsonb "catalogue_snapshot", default: {}, null: false
     t.string "impact_code"
     t.string "urgency_code"
+    t.bigint "establishment_company_id"
     t.index ["account_id", "company_id"], name: "jrc_master_jrc_service_desk_tickets_company_idx"
+    t.index ["account_id", "establishment_company_id"], name: "jrc_sd_ticket_establishment"
     t.index ["account_id", "requester_id"], name: "jrc_sd_ticket_requester"
     t.index ["account_id", "unit_id", "assignee_membership_id", "created_at"], name: "jrc_sd_ticket_assignee_membership_id"
     t.index ["account_id", "unit_id", "category_id", "created_at"], name: "jrc_sd_ticket_category_id"
@@ -5276,11 +5788,17 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     t.integer "capacity"
     t.jsonb "skills", default: [], null: false
     t.boolean "administrative_actor", default: false, null: false
+    t.boolean "manual_assignment_enabled", default: true, null: false
+    t.bigint "team_id"
+    t.bigint "queue_id"
+    t.boolean "restricted_supervision", default: false, null: false
+    t.jsonb "supervision_grants", default: [], null: false
     t.index ["account_id", "account_user_id", "active", "unit_id"], name: "jrc_sd_membership_access"
     t.index ["account_id", "unit_id", "account_user_id", "administrative_actor"], name: "jrc_sd_membership_unique", unique: true
     t.index ["account_id", "unit_id", "id"], name: "jrc_sd_unit_memberships_scope_ref", unique: true
     t.check_constraint "NOT administrative_actor OR NOT active AND availability::text = 'unavailable'::text AND capacity IS NULL AND skills = '[]'::jsonb", name: "jrc_sd_membership_audit_only"
     t.check_constraint "capacity IS NULL OR capacity > 0", name: "jrc_sd_capacity_positive"
+    t.check_constraint "jsonb_typeof(supervision_grants) = 'array'::text", name: "jrc_sd_membership_supervision_array"
   end
 
   create_table "jrc_service_desk_units", force: :cascade do |t|
@@ -5954,12 +6472,25 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_approvals_requests", "companies", column: ["account_id", "issuer_company_id"], primary_key: ["account_id", "id"], name: "jrc_ap_requests_company_fk"
   add_foreign_key "jrc_approvals_requests", "jrc_approvals_policy_versions", column: ["account_id", "policy_version_id"], primary_key: ["account_id", "id"], name: "jrc_ap_requests_policy_version_id_fk"
   add_foreign_key "jrc_approvals_requests", "jrc_crm_business_units", column: ["account_id", "issuer_company_id", "business_unit_id"], primary_key: ["account_id", "company_id", "id"], name: "jrc_ap_requests_unit_fk"
+  add_foreign_key "jrc_broker_history_receipts", "accounts", on_delete: :cascade
+  add_foreign_key "jrc_broker_history_receipts", "contacts", on_delete: :cascade
+  add_foreign_key "jrc_broker_history_receipts", "conversations", on_delete: :cascade
+  add_foreign_key "jrc_broker_history_receipts", "inboxes", on_delete: :cascade
+  add_foreign_key "jrc_broker_history_receipts", "messages", on_delete: :cascade
   add_foreign_key "jrc_broker_inbox_bindings", "inboxes", column: ["account_id", "inbox_id"], primary_key: ["account_id", "id"], on_delete: :cascade
   add_foreign_key "jrc_broker_inbox_bindings", "jrc_broker_integrations", column: "account_id", primary_key: "account_id", on_delete: :cascade
   add_foreign_key "jrc_broker_inbox_grants", "account_users", column: ["account_id", "user_id"], primary_key: ["account_id", "user_id"], on_delete: :cascade
   add_foreign_key "jrc_broker_inbox_grants", "inbox_members", column: ["inbox_id", "user_id"], primary_key: ["inbox_id", "user_id"], on_delete: :cascade
   add_foreign_key "jrc_broker_inbox_grants", "jrc_broker_inbox_bindings", column: ["account_id", "inbox_id"], primary_key: ["account_id", "inbox_id"], on_delete: :cascade
   add_foreign_key "jrc_broker_integrations", "accounts", on_delete: :cascade
+  add_foreign_key "jrc_broker_live_receipts", "access_tokens", on_delete: :nullify
+  add_foreign_key "jrc_broker_live_receipts", "accounts"
+  add_foreign_key "jrc_broker_live_receipts", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "jrc_broker_live_receipts", "inboxes"
+  add_foreign_key "jrc_broker_live_receipts", "messages"
+  add_foreign_key "jrc_broker_live_receipts", "users", on_delete: :nullify
+  add_foreign_key "jrc_broker_webhook_obligations", "accounts", on_delete: :cascade
+  add_foreign_key "jrc_broker_webhook_obligations", "messages", on_delete: :cascade
   add_foreign_key "jrc_campaign_blacklists", "accounts"
   add_foreign_key "jrc_campaign_blacklists", "users", column: "created_by_id"
   add_foreign_key "jrc_campaign_consents", "accounts"
@@ -5984,6 +6515,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_campaign_sanitized_entries", "jrc_campaign_sanitized_lists", column: "sanitized_list_id"
   add_foreign_key "jrc_campaign_sanitized_lists", "accounts"
   add_foreign_key "jrc_campaign_sanitized_lists", "users", column: "created_by_id"
+  add_foreign_key "jrc_campaign_status_events", "inboxes"
   add_foreign_key "jrc_campaign_steps", "jrc_campaign_media_assets", column: "media_asset_id", on_delete: :nullify
   add_foreign_key "jrc_campaign_steps", "jrc_campaigns", column: "campaign_id"
   add_foreign_key "jrc_campaign_test_authorizations", "accounts"
@@ -6193,6 +6725,10 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_crm_user_business_units", "teams"
   add_foreign_key "jrc_crm_user_business_units", "teams", column: ["account_id", "team_id"], primary_key: ["account_id", "id"], name: "jrc_crm_user_scope_team_account_fk", validate: false
   add_foreign_key "jrc_crm_user_business_units", "users"
+  add_foreign_key "jrc_customer_segment_overrides", "accounts", on_delete: :cascade
+  add_foreign_key "jrc_customer_segment_overrides", "companies", on_delete: :cascade
+  add_foreign_key "jrc_customer_segment_overrides", "contacts", on_delete: :cascade
+  add_foreign_key "jrc_customer_segment_overrides", "jrc_customer_taxonomies", column: "taxonomy_id", on_delete: :cascade
   add_foreign_key "jrc_customer_taxonomies", "accounts", on_delete: :cascade
   add_foreign_key "jrc_flow_connections", "accounts"
   add_foreign_key "jrc_flow_effect_receipts", "accounts", on_delete: :cascade
@@ -6221,6 +6757,17 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_flows", "accounts"
   add_foreign_key "jrc_flows", "jrc_flow_connections", column: "connection_id"
   add_foreign_key "jrc_flows", "users", column: "created_by_id", on_delete: :nullify
+  add_foreign_key "jrc_migration_batches", "accounts"
+  add_foreign_key "jrc_migration_batches", "users", column: "accepted_by_id"
+  add_foreign_key "jrc_migration_batches", "users", column: "created_by_id"
+  add_foreign_key "jrc_migration_events", "accounts", on_delete: :cascade
+  add_foreign_key "jrc_migration_events", "jrc_migration_batches", column: ["account_id", "batch_id"], primary_key: ["account_id", "id"], on_delete: :cascade
+  add_foreign_key "jrc_migration_events", "users", on_delete: :nullify
+  add_foreign_key "jrc_migration_items", "accounts"
+  add_foreign_key "jrc_migration_items", "jrc_migration_batches", column: ["account_id", "batch_id"], primary_key: ["account_id", "id"]
+  add_foreign_key "jrc_migration_mappings", "accounts"
+  add_foreign_key "jrc_migration_mappings", "jrc_migration_batches", column: ["account_id", "batch_id"], primary_key: ["account_id", "id"]
+  add_foreign_key "jrc_migration_mappings", "users", column: "accepted_by_id"
   add_foreign_key "jrc_nico_broker_send_operations", "accounts", on_delete: :cascade
   add_foreign_key "jrc_nico_broker_send_operations", "conversations", on_delete: :cascade
   add_foreign_key "jrc_nico_broker_send_operations", "inboxes", on_delete: :cascade
@@ -6431,13 +6978,21 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_relationship_success_plans", "jrc_projects_projects", column: "project_id"
   add_foreign_key "jrc_relationship_success_plans", "jrc_relationship_assignments", column: "assignment_id"
   add_foreign_key "jrc_relationship_success_plans", "users", column: "owner_id"
+  add_foreign_key "jrc_relationship_survey_company_policies", "accounts"
+  add_foreign_key "jrc_relationship_survey_company_policies", "companies"
+  add_foreign_key "jrc_relationship_survey_company_policies", "users", column: "approved_by_id"
   add_foreign_key "jrc_relationship_survey_definitions", "accounts"
   add_foreign_key "jrc_relationship_survey_dispatch_decisions", "accounts"
   add_foreign_key "jrc_relationship_survey_dispatch_decisions", "jrc_relationship_survey_rules", column: "rule_id"
   add_foreign_key "jrc_relationship_survey_dispatch_decisions", "jrc_relationship_surveys", column: "survey_id"
+  add_foreign_key "jrc_relationship_survey_model_drafts", "accounts"
+  add_foreign_key "jrc_relationship_survey_model_drafts", "jrc_relationship_survey_definitions", column: "definition_id"
+  add_foreign_key "jrc_relationship_survey_model_drafts", "jrc_service_desk_units", column: "unit_id"
+  add_foreign_key "jrc_relationship_survey_model_drafts", "users", column: "creator_id"
   add_foreign_key "jrc_relationship_survey_rules", "account_users", column: "execution_member_id", on_delete: :nullify
   add_foreign_key "jrc_relationship_survey_rules", "accounts"
   add_foreign_key "jrc_relationship_survey_rules", "jrc_relationship_survey_definitions", column: "definition_id"
+  add_foreign_key "jrc_relationship_survey_rules", "jrc_service_desk_units", column: "automatic_unit_id"
   add_foreign_key "jrc_relationship_survey_versions", "accounts"
   add_foreign_key "jrc_relationship_survey_versions", "users", column: "actor_id"
   add_foreign_key "jrc_relationship_surveys", "account_users", column: "execution_member_id", on_delete: :nullify
@@ -6452,9 +7007,39 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_relationship_surveys", "teams"
   add_foreign_key "jrc_relationship_surveys", "users", column: "agent_id"
   add_foreign_key "jrc_relationship_surveys", "users", column: "owner_id"
+  add_foreign_key "jrc_service_desk_asset_categories", "accounts"
+  add_foreign_key "jrc_service_desk_asset_categories", "jrc_service_desk_asset_categories", column: "parent_id"
+  add_foreign_key "jrc_service_desk_asset_categories", "jrc_service_desk_units", column: "unit_id"
+  add_foreign_key "jrc_service_desk_asset_import_batches", "accounts"
+  add_foreign_key "jrc_service_desk_asset_import_batches", "jrc_service_desk_units", column: "unit_id"
+  add_foreign_key "jrc_service_desk_automation_drafts", "account_users", column: ["account_id", "account_user_id"], primary_key: ["account_id", "id"], name: "jrc_sd_draft_member"
+  add_foreign_key "jrc_service_desk_automation_drafts", "accounts"
+  add_foreign_key "jrc_service_desk_automation_drafts", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_draft_unit"
+  add_foreign_key "jrc_service_desk_automation_publications", "jrc_service_desk_services", column: ["account_id", "unit_id", "service_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_ap_service"
+  add_foreign_key "jrc_service_desk_automation_publications", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "published_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_ap_publisher"
+  add_foreign_key "jrc_service_desk_automation_publications", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_ap_unit"
+  add_foreign_key "jrc_service_desk_case_links", "jrc_service_desk_incidents", column: ["account_id", "unit_id", "incident_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_link_source_fk"
+  add_foreign_key "jrc_service_desk_case_links", "jrc_service_desk_incidents", column: ["account_id", "unit_id", "related_incident_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_link_target_fk"
+  add_foreign_key "jrc_service_desk_case_links", "jrc_service_desk_tickets", column: ["account_id", "unit_id", "ticket_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_link_ticket_fk"
+  add_foreign_key "jrc_service_desk_case_links", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "created_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_link_actor_fk"
+  add_foreign_key "jrc_service_desk_case_resource_links", "articles", column: ["account_id", "article_id"], primary_key: ["account_id", "id"], name: "jrc_sd_case_resource_article", on_delete: :cascade
+  add_foreign_key "jrc_service_desk_case_resource_links", "jrc_approvals_requests", column: ["account_id", "approval_request_id"], primary_key: ["account_id", "id"], name: "jrc_sd_case_resource_approval"
+  add_foreign_key "jrc_service_desk_case_resource_links", "jrc_projects_tasks", column: ["account_id", "project_id", "task_id"], primary_key: ["account_id", "project_id", "id"], name: "jrc_sd_case_resource_task", on_delete: :cascade
+  add_foreign_key "jrc_service_desk_case_resource_links", "jrc_service_desk_incidents", column: ["account_id", "unit_id", "incident_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_resource_case"
+  add_foreign_key "jrc_service_desk_case_resource_links", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "created_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_resource_actor"
   add_foreign_key "jrc_service_desk_categories", "accounts", name: "jrc_sd_categories_account_fk"
   add_foreign_key "jrc_service_desk_categories", "jrc_service_desk_categories", column: ["account_id", "unit_id", "parent_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_category_parent_fk"
   add_foreign_key "jrc_service_desk_categories", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_categories_unit_fk"
+  add_foreign_key "jrc_service_desk_clock_alert_deliveries", "account_users", column: ["account_id", "recipient_account_user_id"], primary_key: ["account_id", "id"], name: "jrc_sd_clock_alert_recipient"
+  add_foreign_key "jrc_service_desk_clock_alert_deliveries", "jrc_service_desk_ticket_events", column: ["account_id", "unit_id", "ticket_id", "ticket_event_id"], primary_key: ["account_id", "unit_id", "ticket_id", "id"], name: "jrc_sd_clock_alert_origin"
+  add_foreign_key "jrc_service_desk_clock_alert_deliveries", "jrc_service_desk_tickets", column: ["account_id", "unit_id", "ticket_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_clock_alert_ticket"
+  add_foreign_key "jrc_service_desk_clock_alert_deliveries", "notifications", on_delete: :nullify
+  add_foreign_key "jrc_service_desk_incident_entries", "jrc_service_desk_incidents", column: ["account_id", "unit_id", "incident_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_entry_incident_fk"
+  add_foreign_key "jrc_service_desk_incident_entries", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "actor_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_entry_actor_fk"
+  add_foreign_key "jrc_service_desk_incidents", "companies", column: ["account_id", "approval_issuer_company_id"], primary_key: ["account_id", "id"], name: "jrc_sd_problem_issuer_fk"
+  add_foreign_key "jrc_service_desk_incidents", "jrc_crm_business_units", column: ["account_id", "approval_issuer_company_id", "approval_business_unit_id"], primary_key: ["account_id", "company_id", "id"], name: "jrc_sd_problem_business_unit_fk"
+  add_foreign_key "jrc_service_desk_incidents", "jrc_service_desk_categories", column: ["account_id", "unit_id", "category_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_category_fk"
+  add_foreign_key "jrc_service_desk_incidents", "jrc_service_desk_services", column: ["account_id", "unit_id", "service_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_case_service_fk"
   add_foreign_key "jrc_service_desk_incidents", "jrc_service_desk_tickets", column: ["account_id", "unit_id", "primary_ticket_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_incident_primary_fk"
   add_foreign_key "jrc_service_desk_incidents", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "created_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "incidents_created_by_fk"
   add_foreign_key "jrc_service_desk_incidents", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "owner_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_incident_owner_fk"
@@ -6481,6 +7066,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_service_desk_lifecycle_transitions", "jrc_service_desk_tickets", column: ["account_id", "unit_id", "ticket_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_lc_cf77431d460edbc54836_fk"
   add_foreign_key "jrc_service_desk_lifecycle_transitions", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "actor_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_lc_2975db347397ce297cec_fk"
   add_foreign_key "jrc_service_desk_lifecycle_transitions", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_lc_93886a9d959a412d8ee6_fk"
+  add_foreign_key "jrc_service_desk_notification_deliveries", "contacts", column: ["account_id", "recipient_contact_id"], primary_key: ["account_id", "id"], name: "jrc_sd_notification_contact_fk"
   add_foreign_key "jrc_service_desk_notification_deliveries", "conversations", column: ["account_id", "conversation_id"], primary_key: ["account_id", "id"], name: "jrc_sd_notification_delivery_conversation_fk"
   add_foreign_key "jrc_service_desk_notification_deliveries", "jrc_service_desk_notification_deliveries", column: ["account_id", "unit_id", "ticket_id", "original_delivery_id"], primary_key: ["account_id", "unit_id", "ticket_id", "id"], name: "jrc_sd_delivery_original_scope_fk"
   add_foreign_key "jrc_service_desk_notification_deliveries", "jrc_service_desk_notification_policy_versions", column: ["account_id", "unit_id", "notification_policy_version_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_notification_delivery_policy_fk"
@@ -6494,10 +7080,13 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_service_desk_notification_policy_versions", "jrc_service_desk_ticket_types", column: ["account_id", "unit_id", "ticket_type_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_notification_type_fk"
   add_foreign_key "jrc_service_desk_notification_policy_versions", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "published_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "notification_policy_versions_published_by_fk"
   add_foreign_key "jrc_service_desk_notification_policy_versions", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_notification_policy_unit_fk"
+  add_foreign_key "jrc_service_desk_ola_clocks", "jrc_service_desk_queue_policy_versions", column: ["account_id", "unit_id", "queue_policy_version_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_qpv_clock_version_fk"
   add_foreign_key "jrc_service_desk_ola_clocks", "jrc_service_desk_queues", column: ["account_id", "unit_id", "queue_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_ola_queue_fk"
   add_foreign_key "jrc_service_desk_ola_clocks", "jrc_service_desk_sla_snapshots", column: ["account_id", "unit_id", "ticket_id", "sla_snapshot_id"], primary_key: ["account_id", "unit_id", "ticket_id", "id"], name: "jrc_sd_ola_snapshot_fk"
   add_foreign_key "jrc_service_desk_ola_clocks", "jrc_service_desk_tickets", column: ["account_id", "unit_id", "ticket_id"], primary_key: ["account_id", "unit_id", "id"], name: "ola_clocks_ticket_fk"
   add_foreign_key "jrc_service_desk_operational_resources", "companies", column: ["account_id", "company_id"], primary_key: ["account_id", "id"], name: "jrc_sd_r3_resource_company_fk"
+  add_foreign_key "jrc_service_desk_operational_resources", "jrc_service_desk_asset_categories", column: "asset_category_id"
+  add_foreign_key "jrc_service_desk_operational_resources", "jrc_service_desk_asset_import_batches", column: "asset_import_batch_id"
   add_foreign_key "jrc_service_desk_operational_resources", "jrc_service_desk_ticket_approvals", column: ["account_id", "unit_id", "approval_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_resource_approval_fk"
   add_foreign_key "jrc_service_desk_operational_resources", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "created_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_resource_created_by_membership_id_fk"
   add_foreign_key "jrc_service_desk_operational_resources", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "owner_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_resource_owner_membership_id_fk"
@@ -6505,6 +7094,13 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_service_desk_operational_rule_versions", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "published_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_rule_publisher_fk"
   add_foreign_key "jrc_service_desk_operational_rule_versions", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_rule_unit_fk"
   add_foreign_key "jrc_service_desk_operator_companies", "accounts", name: "jrc_sd_operator_companies_account_fk"
+  add_foreign_key "jrc_service_desk_portal_grants", "accounts"
+  add_foreign_key "jrc_service_desk_portal_grants", "companies", column: ["account_id", "company_id"], primary_key: ["account_id", "id"], name: "jrc_sd_pg_companies"
+  add_foreign_key "jrc_service_desk_portal_grants", "contact_inboxes", column: ["contact_id", "inbox_id", "contact_inbox_id"], primary_key: ["contact_id", "inbox_id", "id"], name: "jrc_sd_pg_native_identity"
+  add_foreign_key "jrc_service_desk_portal_grants", "contacts", column: ["account_id", "contact_id"], primary_key: ["account_id", "id"], name: "jrc_sd_pg_contacts"
+  add_foreign_key "jrc_service_desk_portal_grants", "inboxes", column: ["account_id", "inbox_id"], primary_key: ["account_id", "id"], name: "jrc_sd_pg_inboxes"
+  add_foreign_key "jrc_service_desk_portal_grants", "users"
+  add_foreign_key "jrc_service_desk_portal_grants", "users", column: "granted_by_id"
   add_foreign_key "jrc_service_desk_portal_requests", "contact_inboxes", column: ["contact_id", "inbox_id", "contact_inbox_id"], primary_key: ["contact_id", "inbox_id", "id"], name: "jrc_sd_portal_identity_fk"
   add_foreign_key "jrc_service_desk_portal_requests", "contacts", column: ["account_id", "contact_id"], primary_key: ["account_id", "id"], name: "jrc_sd_portal_contact_fk"
   add_foreign_key "jrc_service_desk_portal_requests", "inboxes", column: ["account_id", "inbox_id"], primary_key: ["account_id", "id"], name: "jrc_sd_portal_inbox_fk"
@@ -6514,9 +7110,16 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_service_desk_portal_requests", "messages", column: ["account_id", "conversation_id", "message_id"], primary_key: ["account_id", "conversation_id", "id"], name: "jrc_sd_portal_message_fk"
   add_foreign_key "jrc_service_desk_priorities", "accounts", name: "jrc_sd_priorities_account_fk"
   add_foreign_key "jrc_service_desk_priorities", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_priorities_unit_fk"
+  add_foreign_key "jrc_service_desk_queue_policy_versions", "jrc_service_desk_queues", column: ["account_id", "unit_id", "queue_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_qpv_queue_fk"
+  add_foreign_key "jrc_service_desk_queue_policy_versions", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "published_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_qpv_publisher_fk"
   add_foreign_key "jrc_service_desk_queues", "accounts", name: "jrc_sd_queues_account_fk"
+  add_foreign_key "jrc_service_desk_queues", "jrc_service_desk_queue_policy_versions", column: ["account_id", "unit_id", "current_policy_version_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_qpv_current_fk"
   add_foreign_key "jrc_service_desk_queues", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_queues_unit_fk"
   add_foreign_key "jrc_service_desk_queues", "teams", column: ["account_id", "team_id"], primary_key: ["account_id", "id"], name: "jrc_sd_queue_team_fk"
+  add_foreign_key "jrc_service_desk_reply_identities", "jrc_service_desk_tickets", column: ["account_id", "unit_id", "ticket_id"], primary_key: ["account_id", "unit_id", "id"], name: "sd_reply_identity_ticket_fk"
+  add_foreign_key "jrc_service_desk_report_exports", "account_users"
+  add_foreign_key "jrc_service_desk_report_exports", "accounts"
+  add_foreign_key "jrc_service_desk_report_exports", "jrc_service_desk_units", column: "unit_id"
   add_foreign_key "jrc_service_desk_resource_ticket_links", "jrc_service_desk_operational_resources", column: ["account_id", "unit_id", "operational_resource_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_resource_link_fk"
   add_foreign_key "jrc_service_desk_resource_ticket_links", "jrc_service_desk_tickets", column: ["account_id", "unit_id", "ticket_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_resource_ticket_fk"
   add_foreign_key "jrc_service_desk_resource_ticket_links", "jrc_service_desk_unit_memberships", column: ["account_id", "unit_id", "linked_by_membership_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_r3_resource_link_actor_fk"
@@ -6580,6 +7183,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_service_desk_ticket_types", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_r3_type_unit_fk"
   add_foreign_key "jrc_service_desk_tickets", "accounts", name: "jrc_sd_tickets_account_fk"
   add_foreign_key "jrc_service_desk_tickets", "companies", column: ["account_id", "company_id"], primary_key: ["account_id", "id"], name: "jrc_master_jrc_service_desk_tickets_company_fk", validate: false
+  add_foreign_key "jrc_service_desk_tickets", "companies", column: ["account_id", "establishment_company_id"], primary_key: ["account_id", "id"], name: "jrc_sd_establishment_account_fk"
   add_foreign_key "jrc_service_desk_tickets", "contacts", column: ["account_id", "requester_id"], primary_key: ["account_id", "id"], name: "jrc_sd_ticket_requester_fk"
   add_foreign_key "jrc_service_desk_tickets", "jrc_crm_contracts", column: ["account_id", "contract_id"], primary_key: ["account_id", "id"], name: "jrc_sd_r3_ticket_contract_fk"
   add_foreign_key "jrc_service_desk_tickets", "jrc_service_desk_categories", column: ["account_id", "unit_id", "category_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_ticket_category_id_fk"
@@ -6597,7 +7201,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "jrc_service_desk_tickets", "teams", column: ["account_id", "team_id"], primary_key: ["account_id", "id"], name: "jrc_sd_ticket_team_fk"
   add_foreign_key "jrc_service_desk_unit_memberships", "account_users", column: ["account_id", "account_user_id"], primary_key: ["account_id", "id"], name: "jrc_sd_membership_account_user_fk"
   add_foreign_key "jrc_service_desk_unit_memberships", "accounts", name: "jrc_sd_unit_memberships_account_fk"
+  add_foreign_key "jrc_service_desk_unit_memberships", "jrc_service_desk_queues", column: ["account_id", "unit_id", "queue_id"], primary_key: ["account_id", "unit_id", "id"], name: "jrc_sd_membership_queue_fk"
   add_foreign_key "jrc_service_desk_unit_memberships", "jrc_service_desk_units", column: ["account_id", "unit_id"], primary_key: ["account_id", "id"], name: "jrc_sd_unit_memberships_unit_fk"
+  add_foreign_key "jrc_service_desk_unit_memberships", "teams", column: ["account_id", "team_id"], primary_key: ["account_id", "id"], name: "jrc_sd_membership_team_fk"
   add_foreign_key "jrc_service_desk_units", "accounts", name: "jrc_sd_units_account_fk"
   add_foreign_key "jrc_service_desk_units", "jrc_service_desk_operator_companies", column: ["account_id", "operator_company_id"], primary_key: ["account_id", "id"], name: "jrc_sd_unit_operator_fk"
   add_foreign_key "sales_activities", "accounts"
@@ -6630,6 +7236,14 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   add_foreign_key "video_conference_settings", "accounts"
   add_foreign_key "video_conference_settings", "users"
   add_foreign_key "whatsapp_calling_configurations", "accounts"
+  execute <<~'JRC_SCHEMA_SQL_85ef22bbb014'
+    ALTER TABLE "account_users" DROP CONSTRAINT "jrc_project_permissions_object";
+  JRC_SCHEMA_SQL_85ef22bbb014
+
+  execute <<~'JRC_SCHEMA_SQL_6139036a1b3d'
+    ALTER TABLE "account_users" ADD CONSTRAINT "jrc_project_permissions_object" CHECK ((jsonb_typeof(jrc_projects_permissions) = 'object'::text));
+  JRC_SCHEMA_SQL_6139036a1b3d
+
   execute <<~'JRC_SCHEMA_SQL_8d59563fc72a'
     ALTER TABLE "companies" DROP CONSTRAINT "jrc_master_not_own_parent";
   JRC_SCHEMA_SQL_8d59563fc72a
@@ -6742,6 +7356,22 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     ALTER TABLE "jrc_approvals_requests" ADD CONSTRAINT "jrc_ap_requests_scope" CHECK (((business_unit_id IS NULL) OR (issuer_company_id IS NOT NULL)));
   JRC_SCHEMA_SQL_a15b3c0529f6
 
+  execute <<~'JRC_SCHEMA_SQL_c08448f780b8'
+    ALTER TABLE "jrc_broker_history_receipts" DROP CONSTRAINT "jrc_broker_history_hash";
+  JRC_SCHEMA_SQL_c08448f780b8
+
+  execute <<~'JRC_SCHEMA_SQL_ab1010c650eb'
+    ALTER TABLE "jrc_broker_history_receipts" ADD CONSTRAINT "jrc_broker_history_hash" CHECK (((request_hash)::text ~ '^[a-f0-9]{64}$'::text));
+  JRC_SCHEMA_SQL_ab1010c650eb
+
+  execute <<~'JRC_SCHEMA_SQL_ac857d03d1bb'
+    ALTER TABLE "jrc_broker_history_receipts" DROP CONSTRAINT "jrc_broker_history_receipt_kind";
+  JRC_SCHEMA_SQL_ac857d03d1bb
+
+  execute <<~'JRC_SCHEMA_SQL_6b79a4b9ea7f'
+    ALTER TABLE "jrc_broker_history_receipts" ADD CONSTRAINT "jrc_broker_history_receipt_kind" CHECK (((((record_kind)::text = 'CHAT'::text) AND (message_id IS NULL)) OR (((record_kind)::text = 'MESSAGE'::text) AND (message_id IS NOT NULL))));
+  JRC_SCHEMA_SQL_6b79a4b9ea7f
+
   execute <<~'JRC_SCHEMA_SQL_1bd69d0a93ee'
     ALTER TABLE "jrc_broker_integrations" DROP CONSTRAINT "jrc_broker_revision_positive";
   JRC_SCHEMA_SQL_1bd69d0a93ee
@@ -6749,6 +7379,30 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   execute <<~'JRC_SCHEMA_SQL_a730acfcff45'
     ALTER TABLE "jrc_broker_integrations" ADD CONSTRAINT "jrc_broker_revision_positive" CHECK ((destination_revision > 0));
   JRC_SCHEMA_SQL_a730acfcff45
+
+  execute <<~'JRC_SCHEMA_SQL_bc505ab57df0'
+    ALTER TABLE "jrc_broker_live_receipts" DROP CONSTRAINT "jrc_live_custody";
+  JRC_SCHEMA_SQL_bc505ab57df0
+
+  execute <<~'JRC_SCHEMA_SQL_ecb7d48ded52'
+    ALTER TABLE "jrc_broker_live_receipts" ADD CONSTRAINT "jrc_live_custody" CHECK (((((state)::text = 'MEDIA_PENDING'::text) AND (message_id IS NULL) AND (blob_id IS NOT NULL) AND (staged_bytes IS NOT NULL) AND (published_at IS NULL) AND ((octet_length(staged_bytes) >= 1) AND (octet_length(staged_bytes) <= 16777216))) OR (((state)::text = 'PERSISTED'::text) AND (message_id IS NOT NULL) AND (staged_bytes IS NULL))));
+  JRC_SCHEMA_SQL_ecb7d48ded52
+
+  execute <<~'JRC_SCHEMA_SQL_ba53f61b7260'
+    ALTER TABLE "jrc_broker_live_receipts" DROP CONSTRAINT "jrc_live_identity_bounds";
+  JRC_SCHEMA_SQL_ba53f61b7260
+
+  execute <<~'JRC_SCHEMA_SQL_2b45bc8d72e5'
+    ALTER TABLE "jrc_broker_live_receipts" ADD CONSTRAINT "jrc_live_identity_bounds" CHECK ((((request_hash)::text ~ '^[a-f0-9]{64}$'::text) AND ((access_token_sha256)::text ~ '^[a-f0-9]{64}$'::text) AND (destination_revision > 0) AND (conversation_id > 0) AND (attempts >= 0)));
+  JRC_SCHEMA_SQL_2b45bc8d72e5
+
+  execute <<~'JRC_SCHEMA_SQL_40346926996a'
+    ALTER TABLE "jrc_broker_webhook_obligations" DROP CONSTRAINT "jrc_broker_obligation_state";
+  JRC_SCHEMA_SQL_40346926996a
+
+  execute <<~'JRC_SCHEMA_SQL_0674727866c4'
+    ALTER TABLE "jrc_broker_webhook_obligations" ADD CONSTRAINT "jrc_broker_obligation_state" CHECK ((((state)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying, 'delivered'::character varying, 'rejected'::character varying, 'failed'::character varying])::text[])) AND (attempts >= 0)));
+  JRC_SCHEMA_SQL_0674727866c4
 
   execute <<~'JRC_SCHEMA_SQL_7d8e7fc7adb6'
     ALTER TABLE "jrc_contact_center_agent_state_events" DROP CONSTRAINT "jrc_cc_agent_state";
@@ -6997,6 +7651,30 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   execute <<~'JRC_SCHEMA_SQL_420781fa3e18'
     ALTER TABLE "jrc_crm_user_business_units" ADD CONSTRAINT "jrc_crm_user_scope_shape" CHECK (((structure_managed = false) OR (((scope)::text = 'GROUP'::text) AND (company_id IS NULL) AND (business_unit_id IS NULL)) OR (((scope)::text = 'COMPANY'::text) AND (company_id IS NOT NULL) AND (business_unit_id IS NULL)) OR (((scope)::text = 'BUSINESS_UNIT'::text) AND (business_unit_id IS NOT NULL))));
   JRC_SCHEMA_SQL_420781fa3e18
+
+  execute <<~'JRC_SCHEMA_SQL_aa30d3603065'
+    ALTER TABLE "jrc_customer_segment_overrides" DROP CONSTRAINT "customer_segment_override_mode";
+  JRC_SCHEMA_SQL_aa30d3603065
+
+  execute <<~'JRC_SCHEMA_SQL_694ce3b6f777'
+    ALTER TABLE "jrc_customer_segment_overrides" ADD CONSTRAINT "customer_segment_override_mode" CHECK (((mode)::text = ANY ((ARRAY['include'::character varying, 'exclude'::character varying])::text[])));
+  JRC_SCHEMA_SQL_694ce3b6f777
+
+  execute <<~'JRC_SCHEMA_SQL_0e72ee9a6c66'
+    ALTER TABLE "jrc_customer_segment_overrides" DROP CONSTRAINT "customer_segment_override_subject";
+  JRC_SCHEMA_SQL_0e72ee9a6c66
+
+  execute <<~'JRC_SCHEMA_SQL_a2d7aa0d92a8'
+    ALTER TABLE "jrc_customer_segment_overrides" ADD CONSTRAINT "customer_segment_override_subject" CHECK (((company_id IS NULL) <> (contact_id IS NULL)));
+  JRC_SCHEMA_SQL_a2d7aa0d92a8
+
+  execute <<~'JRC_SCHEMA_SQL_85ae7712a05a'
+    ALTER TABLE "jrc_customer_taxonomies" DROP CONSTRAINT "customer_segment_selection_mode";
+  JRC_SCHEMA_SQL_85ae7712a05a
+
+  execute <<~'JRC_SCHEMA_SQL_5b37afe31e19'
+    ALTER TABLE "jrc_customer_taxonomies" ADD CONSTRAINT "customer_segment_selection_mode" CHECK (((selection_mode)::text = ANY ((ARRAY['classification'::character varying, 'dynamic'::character varying])::text[])));
+  JRC_SCHEMA_SQL_5b37afe31e19
 
   execute <<~'JRC_SCHEMA_SQL_671721cc05e2'
     ALTER TABLE "jrc_customer_taxonomies" DROP CONSTRAINT "jrc_customer_taxonomy_kind";
@@ -7282,9 +7960,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     ALTER TABLE "jrc_nico_proposals" DROP CONSTRAINT "nico_proposal_status";
   JRC_SCHEMA_SQL_4f9c52c45c5e
 
-  execute <<~'JRC_SCHEMA_SQL_fae3c6f1fbd4'
-    ALTER TABLE "jrc_nico_proposals" ADD CONSTRAINT "nico_proposal_status" CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('executed'::character varying)::text])));
-  JRC_SCHEMA_SQL_fae3c6f1fbd4
+  execute <<~'JRC_SCHEMA_SQL_ec1fa90b6e18'
+    ALTER TABLE "jrc_nico_proposals" ADD CONSTRAINT "nico_proposal_status" CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'executed'::character varying])::text[])));
+  JRC_SCHEMA_SQL_ec1fa90b6e18
 
   execute <<~'JRC_SCHEMA_SQL_029d7aeb72f0'
     ALTER TABLE "jrc_nico_runs" DROP CONSTRAINT "nico_nonnegative_reservation";
@@ -7298,9 +7976,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     ALTER TABLE "jrc_nico_runs" DROP CONSTRAINT "nico_run_status";
   JRC_SCHEMA_SQL_2ce0b74dbc16
 
-  execute <<~'JRC_SCHEMA_SQL_10385ba82722'
-    ALTER TABLE "jrc_nico_runs" ADD CONSTRAINT "nico_run_status" CHECK (((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('running'::character varying)::text, ('completed'::character varying)::text, ('failed'::character varying)::text, ('cancelled'::character varying)::text])));
-  JRC_SCHEMA_SQL_10385ba82722
+  execute <<~'JRC_SCHEMA_SQL_b33b113d236d'
+    ALTER TABLE "jrc_nico_runs" ADD CONSTRAINT "nico_run_status" CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying])::text[])));
+  JRC_SCHEMA_SQL_b33b113d236d
 
   execute <<~'JRC_SCHEMA_SQL_d892809e6e70'
     ALTER TABLE "jrc_operations_links" DROP CONSTRAINT "jrc_project_link_shape";
@@ -7358,6 +8036,66 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     ALTER TABLE "jrc_relationship_cadence_steps" ADD CONSTRAINT "rel_cadence_step_state" CHECK ((((state)::text = ANY ((ARRAY['pending'::character varying, 'applied'::character varying, 'canceled'::character varying])::text[])) AND ((ordinal >= 0) AND (ordinal <= 49)) AND (((state)::text = 'applied'::text) = (receipt IS NOT NULL))));
   JRC_SCHEMA_SQL_0bdc96bb434b
 
+  execute <<~'JRC_SCHEMA_SQL_6567b1da5edb'
+    ALTER TABLE "jrc_relationship_surveys" DROP CONSTRAINT "rel_survey_automatic_expiry";
+  JRC_SCHEMA_SQL_6567b1da5edb
+
+  execute <<~'JRC_SCHEMA_SQL_d5ee5313db02'
+    ALTER TABLE "jrc_relationship_surveys" ADD CONSTRAINT "rel_survey_automatic_expiry" CHECK ((((expires_at IS NOT NULL) AND (NOT automatic_service_desk)) OR ((expires_at IS NULL) AND automatic_service_desk AND (NOT ((source_type)::text IS DISTINCT FROM 'JrcServiceDesk::Ticket'::text)) AND (execution_member_id IS NULL))));
+  JRC_SCHEMA_SQL_d5ee5313db02
+
+  execute <<~'JRC_SCHEMA_SQL_6b3255b193bb'
+    ALTER TABLE "jrc_service_desk_automation_publications" DROP CONSTRAINT "jrc_sd_automation_publication_kind";
+  JRC_SCHEMA_SQL_6b3255b193bb
+
+  execute <<~'JRC_SCHEMA_SQL_4ce5b70a3ba8'
+    ALTER TABLE "jrc_service_desk_automation_publications" ADD CONSTRAINT "jrc_sd_automation_publication_kind" CHECK ((((kind)::text = ANY ((ARRAY['lifecycle'::character varying, 'operational'::character varying])::text[])) AND (version > 0)));
+  JRC_SCHEMA_SQL_4ce5b70a3ba8
+
+  execute <<~'JRC_SCHEMA_SQL_3fa9232f87de'
+    ALTER TABLE "jrc_service_desk_case_links" DROP CONSTRAINT "jrc_sd_case_link_one_target";
+  JRC_SCHEMA_SQL_3fa9232f87de
+
+  execute <<~'JRC_SCHEMA_SQL_1a73cae3586d'
+    ALTER TABLE "jrc_service_desk_case_links" ADD CONSTRAINT "jrc_sd_case_link_one_target" CHECK (((ticket_id IS NULL) <> (related_incident_id IS NULL)));
+  JRC_SCHEMA_SQL_1a73cae3586d
+
+  execute <<~'JRC_SCHEMA_SQL_5aa33529c369'
+    ALTER TABLE "jrc_service_desk_case_links" DROP CONSTRAINT "jrc_sd_case_no_self_link";
+  JRC_SCHEMA_SQL_5aa33529c369
+
+  execute <<~'JRC_SCHEMA_SQL_ea1a5be39b87'
+    ALTER TABLE "jrc_service_desk_case_links" ADD CONSTRAINT "jrc_sd_case_no_self_link" CHECK (((related_incident_id IS NULL) OR (related_incident_id <> incident_id)));
+  JRC_SCHEMA_SQL_ea1a5be39b87
+
+  execute <<~'JRC_SCHEMA_SQL_5f4c68b76c4a'
+    ALTER TABLE "jrc_service_desk_case_resource_links" DROP CONSTRAINT "jrc_sd_case_resource_one_target";
+  JRC_SCHEMA_SQL_5f4c68b76c4a
+
+  execute <<~'JRC_SCHEMA_SQL_3838ee2a9f1e'
+    ALTER TABLE "jrc_service_desk_case_resource_links" ADD CONSTRAINT "jrc_sd_case_resource_one_target" CHECK ((((
+    CASE
+        WHEN (task_id IS NOT NULL) THEN 1
+        ELSE 0
+    END +
+    CASE
+        WHEN (article_id IS NOT NULL) THEN 1
+        ELSE 0
+    END) +
+    CASE
+        WHEN (approval_request_id IS NOT NULL) THEN 1
+        ELSE 0
+    END) = 1));
+  JRC_SCHEMA_SQL_3838ee2a9f1e
+
+  execute <<~'JRC_SCHEMA_SQL_a57f3e264096'
+    ALTER TABLE "jrc_service_desk_case_resource_links" DROP CONSTRAINT "jrc_sd_case_resource_project_task";
+  JRC_SCHEMA_SQL_a57f3e264096
+
+  execute <<~'JRC_SCHEMA_SQL_7ebac2e666d8'
+    ALTER TABLE "jrc_service_desk_case_resource_links" ADD CONSTRAINT "jrc_sd_case_resource_project_task" CHECK (((task_id IS NULL) = (project_id IS NULL)));
+  JRC_SCHEMA_SQL_7ebac2e666d8
+
   execute <<~'JRC_SCHEMA_SQL_d42316114272'
     ALTER TABLE "jrc_service_desk_categories" DROP CONSTRAINT "jrc_sd_categories_names";
   JRC_SCHEMA_SQL_d42316114272
@@ -7373,6 +8111,14 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   execute <<~'JRC_SCHEMA_SQL_f2849c32a85f'
     ALTER TABLE "jrc_service_desk_categories" ADD CONSTRAINT "jrc_sd_r3_category_not_self" CHECK (((parent_id IS NULL) OR (parent_id <> id)));
   JRC_SCHEMA_SQL_f2849c32a85f
+
+  execute <<~'JRC_SCHEMA_SQL_92c8b48856ae'
+    ALTER TABLE "jrc_service_desk_incidents" DROP CONSTRAINT "jrc_sd_case_details_object";
+  JRC_SCHEMA_SQL_92c8b48856ae
+
+  execute <<~'JRC_SCHEMA_SQL_4435ff341f2f'
+    ALTER TABLE "jrc_service_desk_incidents" ADD CONSTRAINT "jrc_sd_case_details_object" CHECK ((jsonb_typeof(details) = 'object'::text));
+  JRC_SCHEMA_SQL_4435ff341f2f
 
   execute <<~'JRC_SCHEMA_SQL_b6f40c779433'
     ALTER TABLE "jrc_service_desk_incidents" DROP CONSTRAINT "jrc_sd_r3_incident_kind";
@@ -7430,6 +8176,22 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     ALTER TABLE "jrc_service_desk_notification_deliveries" ADD CONSTRAINT "jrc_sd_delivery_original_distinct" CHECK (((original_delivery_id IS NULL) OR (original_delivery_id <> id)));
   JRC_SCHEMA_SQL_b1f314f7a780
 
+  execute <<~'JRC_SCHEMA_SQL_e9a613e19e7f'
+    ALTER TABLE "jrc_service_desk_ola_clocks" DROP CONSTRAINT "jrc_sd_ola_kind";
+  JRC_SCHEMA_SQL_e9a613e19e7f
+
+  execute <<~'JRC_SCHEMA_SQL_4926d4c67350'
+    ALTER TABLE "jrc_service_desk_ola_clocks" ADD CONSTRAINT "jrc_sd_ola_kind" CHECK (((kind)::text = ANY ((ARRAY['queue_residence'::character varying, 'first_response'::character varying, 'update'::character varying, 'resolution'::character varying])::text[])));
+  JRC_SCHEMA_SQL_4926d4c67350
+
+  execute <<~'JRC_SCHEMA_SQL_c299757e29b6'
+    ALTER TABLE "jrc_service_desk_operational_resources" DROP CONSTRAINT "jrc_sd_asset_quantity_nonnegative";
+  JRC_SCHEMA_SQL_c299757e29b6
+
+  execute <<~'JRC_SCHEMA_SQL_6370b02f5e7c'
+    ALTER TABLE "jrc_service_desk_operational_resources" ADD CONSTRAINT "jrc_sd_asset_quantity_nonnegative" CHECK ((physical_quantity >= 0));
+  JRC_SCHEMA_SQL_6370b02f5e7c
+
   execute <<~'JRC_SCHEMA_SQL_d215052bea68'
     ALTER TABLE "jrc_service_desk_operational_resources" DROP CONSTRAINT "jrc_sd_r3_resource_state";
   JRC_SCHEMA_SQL_d215052bea68
@@ -7486,6 +8248,30 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     ALTER TABLE "jrc_service_desk_operator_companies" ADD CONSTRAINT "jrc_sd_operator_companies_names" CHECK (((btrim((code)::text) <> ''::text) AND (btrim((name)::text) <> ''::text)));
   JRC_SCHEMA_SQL_5d9d84f109ef
 
+  execute <<~'JRC_SCHEMA_SQL_f140361c0328'
+    ALTER TABLE "jrc_service_desk_portal_grants" DROP CONSTRAINT "jrc_sd_grant_establishments";
+  JRC_SCHEMA_SQL_f140361c0328
+
+  execute <<~'JRC_SCHEMA_SQL_ce513687a1c5'
+    ALTER TABLE "jrc_service_desk_portal_grants" ADD CONSTRAINT "jrc_sd_grant_establishments" CHECK (((jsonb_typeof(establishment_ids) = 'array'::text) AND (jsonb_array_length(establishment_ids) <= 1000)));
+  JRC_SCHEMA_SQL_ce513687a1c5
+
+  execute <<~'JRC_SCHEMA_SQL_7f2d6d1f2b15'
+    ALTER TABLE "jrc_service_desk_portal_grants" DROP CONSTRAINT "jrc_sd_pg_role";
+  JRC_SCHEMA_SQL_7f2d6d1f2b15
+
+  execute <<~'JRC_SCHEMA_SQL_37200f101565'
+    ALTER TABLE "jrc_service_desk_portal_grants" ADD CONSTRAINT "jrc_sd_pg_role" CHECK (((role)::text = ANY ((ARRAY['requester'::character varying, 'manager'::character varying, 'organization_admin'::character varying])::text[])));
+  JRC_SCHEMA_SQL_37200f101565
+
+  execute <<~'JRC_SCHEMA_SQL_d1330ba4bb9b'
+    ALTER TABLE "jrc_service_desk_portal_grants" DROP CONSTRAINT "jrc_sd_pg_visible_contacts";
+  JRC_SCHEMA_SQL_d1330ba4bb9b
+
+  execute <<~'JRC_SCHEMA_SQL_725d783fd163'
+    ALTER TABLE "jrc_service_desk_portal_grants" ADD CONSTRAINT "jrc_sd_pg_visible_contacts" CHECK (((jsonb_typeof(visible_contact_ids) = 'array'::text) AND (jsonb_array_length(visible_contact_ids) <= 100)));
+  JRC_SCHEMA_SQL_725d783fd163
+
   execute <<~'JRC_SCHEMA_SQL_2f91ac6c7782'
     ALTER TABLE "jrc_service_desk_priorities" DROP CONSTRAINT "jrc_sd_priorities_names";
   JRC_SCHEMA_SQL_2f91ac6c7782
@@ -7509,6 +8295,22 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   execute <<~'JRC_SCHEMA_SQL_45ef1e0d595e'
     ALTER TABLE "jrc_service_desk_queues" ADD CONSTRAINT "jrc_sd_queues_names" CHECK (((btrim((code)::text) <> ''::text) AND (btrim((name)::text) <> ''::text)));
   JRC_SCHEMA_SQL_45ef1e0d595e
+
+  execute <<~'JRC_SCHEMA_SQL_96559b873692'
+    ALTER TABLE "jrc_service_desk_reply_identities" DROP CONSTRAINT "sd_reply_identity_channel";
+  JRC_SCHEMA_SQL_96559b873692
+
+  execute <<~'JRC_SCHEMA_SQL_93b950c3d151'
+    ALTER TABLE "jrc_service_desk_reply_identities" ADD CONSTRAINT "sd_reply_identity_channel" CHECK (((channel)::text = ANY ((ARRAY['whatsapp'::character varying, 'email'::character varying])::text[])));
+  JRC_SCHEMA_SQL_93b950c3d151
+
+  execute <<~'JRC_SCHEMA_SQL_0c3e6dc09f63'
+    ALTER TABLE "jrc_service_desk_reply_identities" DROP CONSTRAINT "sd_reply_identity_revoke_complete";
+  JRC_SCHEMA_SQL_0c3e6dc09f63
+
+  execute <<~'JRC_SCHEMA_SQL_879f7e0b33a0'
+    ALTER TABLE "jrc_service_desk_reply_identities" ADD CONSTRAINT "sd_reply_identity_revoke_complete" CHECK ((((revoked_at IS NULL) = (revoked_by_membership_id IS NULL)) AND ((revoked_at IS NULL) = (revocation_reason IS NULL))));
+  JRC_SCHEMA_SQL_879f7e0b33a0
 
   execute <<~'JRC_SCHEMA_SQL_a8f4c9386641'
     ALTER TABLE "jrc_service_desk_services" DROP CONSTRAINT "jrc_sd_lc_service_names";
@@ -7774,6 +8576,14 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     ALTER TABLE "jrc_service_desk_unit_memberships" ADD CONSTRAINT "jrc_sd_membership_audit_only" CHECK (((NOT administrative_actor) OR ((NOT active) AND ((availability)::text = 'unavailable'::text) AND (capacity IS NULL) AND (skills = '[]'::jsonb))));
   JRC_SCHEMA_SQL_4c85c3281f41
 
+  execute <<~'JRC_SCHEMA_SQL_f98e6a9ffe40'
+    ALTER TABLE "jrc_service_desk_unit_memberships" DROP CONSTRAINT "jrc_sd_membership_supervision_array";
+  JRC_SCHEMA_SQL_f98e6a9ffe40
+
+  execute <<~'JRC_SCHEMA_SQL_33377c25d9c4'
+    ALTER TABLE "jrc_service_desk_unit_memberships" ADD CONSTRAINT "jrc_sd_membership_supervision_array" CHECK ((jsonb_typeof(supervision_grants) = 'array'::text));
+  JRC_SCHEMA_SQL_33377c25d9c4
+
   execute <<~'JRC_SCHEMA_SQL_9745c9fb6417'
     ALTER TABLE "jrc_service_desk_units" DROP CONSTRAINT "jrc_sd_units_names";
   JRC_SCHEMA_SQL_9745c9fb6417
@@ -7781,6 +8591,30 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   execute <<~'JRC_SCHEMA_SQL_6197efcc38e4'
     ALTER TABLE "jrc_service_desk_units" ADD CONSTRAINT "jrc_sd_units_names" CHECK (((btrim((code)::text) <> ''::text) AND (btrim((name)::text) <> ''::text)));
   JRC_SCHEMA_SQL_6197efcc38e4
+
+  execute <<~'JRC_SCHEMA_SQL_745ab33716e8'
+    DROP INDEX "customer_segment_company_override";
+  JRC_SCHEMA_SQL_745ab33716e8
+
+  execute <<~'JRC_SCHEMA_SQL_6e444abc39b1'
+    CREATE UNIQUE INDEX customer_segment_company_override ON public.jrc_customer_segment_overrides USING btree (taxonomy_id, company_id) WHERE (company_id IS NOT NULL);
+  JRC_SCHEMA_SQL_6e444abc39b1
+
+  execute <<~'JRC_SCHEMA_SQL_5f87843f81d3'
+    DROP INDEX "customer_segment_contact_override";
+  JRC_SCHEMA_SQL_5f87843f81d3
+
+  execute <<~'JRC_SCHEMA_SQL_bbae5d27d76e'
+    CREATE UNIQUE INDEX customer_segment_contact_override ON public.jrc_customer_segment_overrides USING btree (taxonomy_id, contact_id) WHERE (contact_id IS NOT NULL);
+  JRC_SCHEMA_SQL_bbae5d27d76e
+
+  execute <<~'JRC_SCHEMA_SQL_9fadaca950b7'
+    DROP INDEX "idx_campaign_template_media_source";
+  JRC_SCHEMA_SQL_9fadaca950b7
+
+  execute <<~'JRC_SCHEMA_SQL_716ec3019e01'
+    CREATE UNIQUE INDEX idx_campaign_template_media_source ON public.jrc_campaign_media_assets USING btree (account_id, source_key) WHERE (source_key IS NOT NULL);
+  JRC_SCHEMA_SQL_716ec3019e01
 
   execute <<~'JRC_SCHEMA_SQL_420a30ca76df'
     DROP INDEX "idx_captain_faq_observations_on_conversation_and_suggestion";
@@ -7998,6 +8832,14 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     CREATE INDEX index_contacts_on_nonempty_fields ON public.contacts USING btree (account_id, email, phone_number, identifier) WHERE (((email)::text <> ''::text) OR ((phone_number)::text <> ''::text) OR ((identifier)::text <> ''::text));
   JRC_SCHEMA_SQL_511e472098e1
 
+  execute <<~'JRC_SCHEMA_SQL_1f517f379c03'
+    DROP INDEX "index_conversations_on_pending_auto_assignment";
+  JRC_SCHEMA_SQL_1f517f379c03
+
+  execute <<~'JRC_SCHEMA_SQL_f1a589f8a7f6'
+    CREATE INDEX index_conversations_on_pending_auto_assignment ON public.conversations USING btree (inbox_id, id) WHERE ((auto_assignment_requested_at IS NOT NULL) AND (assignee_id IS NULL) AND (status = 0));
+  JRC_SCHEMA_SQL_f1a589f8a7f6
+
   execute <<~'JRC_SCHEMA_SQL_34295cdc4791'
     DROP INDEX "index_email_templates_on_account_scope";
   JRC_SCHEMA_SQL_34295cdc4791
@@ -8078,6 +8920,14 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     CREATE UNIQUE INDEX index_sales_opportunities_on_account_id_and_idempotency_key ON public.sales_opportunities USING btree (account_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
   JRC_SCHEMA_SQL_8a093c1ed9da
 
+  execute <<~'JRC_SCHEMA_SQL_7bba2fd4bbf8'
+    DROP INDEX "jrc_broker_history_message_identity";
+  JRC_SCHEMA_SQL_7bba2fd4bbf8
+
+  execute <<~'JRC_SCHEMA_SQL_c02645d93f3f'
+    CREATE UNIQUE INDEX jrc_broker_history_message_identity ON public.jrc_broker_history_receipts USING btree (account_id, message_id) WHERE (message_id IS NOT NULL);
+  JRC_SCHEMA_SQL_c02645d93f3f
+
   execute <<~'JRC_SCHEMA_SQL_6e1ce0f9a725'
     DROP INDEX "jrc_cc_agent_state_external";
   JRC_SCHEMA_SQL_6e1ce0f9a725
@@ -8150,6 +9000,62 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     CREATE UNIQUE INDEX jrc_flow_callback_digest_unique ON public.jrc_flow_native_registrations USING btree (callback_digest) WHERE (callback_digest IS NOT NULL);
   JRC_SCHEMA_SQL_ee642632dea8
 
+  execute <<~'JRC_SCHEMA_SQL_5976d00c2130'
+    DROP INDEX "jrc_live_message";
+  JRC_SCHEMA_SQL_5976d00c2130
+
+  execute <<~'JRC_SCHEMA_SQL_897a04f09652'
+    CREATE UNIQUE INDEX jrc_live_message ON public.jrc_broker_live_receipts USING btree (message_id) WHERE (message_id IS NOT NULL);
+  JRC_SCHEMA_SQL_897a04f09652
+
+  execute <<~'JRC_SCHEMA_SQL_d20844bec5e2'
+    DROP INDEX "jrc_live_pending";
+  JRC_SCHEMA_SQL_d20844bec5e2
+
+  execute <<~'JRC_SCHEMA_SQL_1aae6c0caf8f'
+    CREATE INDEX jrc_live_pending ON public.jrc_broker_live_receipts USING btree (next_attempt_at) WHERE ((state)::text = 'MEDIA_PENDING'::text);
+  JRC_SCHEMA_SQL_1aae6c0caf8f
+
+  execute <<~'JRC_SCHEMA_SQL_ec2e74989f5b'
+    DROP INDEX "jrc_sd_case_incident_unique";
+  JRC_SCHEMA_SQL_ec2e74989f5b
+
+  execute <<~'JRC_SCHEMA_SQL_6a2d3a2293da'
+    CREATE UNIQUE INDEX jrc_sd_case_incident_unique ON public.jrc_service_desk_case_links USING btree (incident_id, related_incident_id) WHERE (related_incident_id IS NOT NULL);
+  JRC_SCHEMA_SQL_6a2d3a2293da
+
+  execute <<~'JRC_SCHEMA_SQL_9ce5fd81569a'
+    DROP INDEX "jrc_sd_case_resource_approval_request_id_unique";
+  JRC_SCHEMA_SQL_9ce5fd81569a
+
+  execute <<~'JRC_SCHEMA_SQL_4542e5cf9233'
+    CREATE UNIQUE INDEX jrc_sd_case_resource_approval_request_id_unique ON public.jrc_service_desk_case_resource_links USING btree (incident_id, approval_request_id) WHERE (approval_request_id IS NOT NULL);
+  JRC_SCHEMA_SQL_4542e5cf9233
+
+  execute <<~'JRC_SCHEMA_SQL_964b0d5074ca'
+    DROP INDEX "jrc_sd_case_resource_article_id_unique";
+  JRC_SCHEMA_SQL_964b0d5074ca
+
+  execute <<~'JRC_SCHEMA_SQL_01202516eb73'
+    CREATE UNIQUE INDEX jrc_sd_case_resource_article_id_unique ON public.jrc_service_desk_case_resource_links USING btree (incident_id, article_id) WHERE (article_id IS NOT NULL);
+  JRC_SCHEMA_SQL_01202516eb73
+
+  execute <<~'JRC_SCHEMA_SQL_303e75a6a60b'
+    DROP INDEX "jrc_sd_case_resource_task_id_unique";
+  JRC_SCHEMA_SQL_303e75a6a60b
+
+  execute <<~'JRC_SCHEMA_SQL_9a6f2cdfce37'
+    CREATE UNIQUE INDEX jrc_sd_case_resource_task_id_unique ON public.jrc_service_desk_case_resource_links USING btree (incident_id, task_id) WHERE (task_id IS NOT NULL);
+  JRC_SCHEMA_SQL_9a6f2cdfce37
+
+  execute <<~'JRC_SCHEMA_SQL_14b58da6a99d'
+    DROP INDEX "jrc_sd_case_ticket_unique";
+  JRC_SCHEMA_SQL_14b58da6a99d
+
+  execute <<~'JRC_SCHEMA_SQL_4960890eb374'
+    CREATE UNIQUE INDEX jrc_sd_case_ticket_unique ON public.jrc_service_desk_case_links USING btree (incident_id, ticket_id) WHERE (ticket_id IS NOT NULL);
+  JRC_SCHEMA_SQL_4960890eb374
+
   execute <<~'JRC_SCHEMA_SQL_1f21657c9a06'
     DROP INDEX "jrc_sd_claim_request_unique";
   JRC_SCHEMA_SQL_1f21657c9a06
@@ -8198,21 +9104,21 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     CREATE UNIQUE INDEX jrc_sd_lc_unit_policy ON public.jrc_service_desk_lifecycle_policies USING btree (account_id, unit_id) WHERE (service_id IS NULL);
   JRC_SCHEMA_SQL_6887d5ca2f3f
 
-  execute <<~'JRC_SCHEMA_SQL_c8a7b72aa856'
-    DROP INDEX "jrc_sd_note_channel_attempt_unique";
-  JRC_SCHEMA_SQL_c8a7b72aa856
+  execute <<~'JRC_SCHEMA_SQL_2eee41003629'
+    DROP INDEX "jrc_sd_note_recipient_attempt_unique";
+  JRC_SCHEMA_SQL_2eee41003629
 
-  execute <<~'JRC_SCHEMA_SQL_03cc45f8affa'
-    CREATE UNIQUE INDEX jrc_sd_note_channel_attempt_unique ON public.jrc_service_desk_notification_deliveries USING btree (ticket_note_id, channel, attempt_number) WHERE (ticket_note_id IS NOT NULL);
-  JRC_SCHEMA_SQL_03cc45f8affa
+  execute <<~'JRC_SCHEMA_SQL_b616fd31b38c'
+    CREATE UNIQUE INDEX jrc_sd_note_recipient_attempt_unique ON public.jrc_service_desk_notification_deliveries USING btree (ticket_note_id, channel, COALESCE(recipient_contact_id, (0)::bigint), attempt_number) WHERE (ticket_note_id IS NOT NULL);
+  JRC_SCHEMA_SQL_b616fd31b38c
 
-  execute <<~'JRC_SCHEMA_SQL_7b93ac6d6a2f'
-    DROP INDEX "jrc_sd_ola_active_unique";
-  JRC_SCHEMA_SQL_7b93ac6d6a2f
+  execute <<~'JRC_SCHEMA_SQL_9d9b37c4529c'
+    DROP INDEX "jrc_sd_ola_active_kind_unique";
+  JRC_SCHEMA_SQL_9d9b37c4529c
 
-  execute <<~'JRC_SCHEMA_SQL_d08418ae7589'
-    CREATE UNIQUE INDEX jrc_sd_ola_active_unique ON public.jrc_service_desk_ola_clocks USING btree (account_id, unit_id, ticket_id) WHERE ((state)::text = ANY ((ARRAY['running'::character varying, 'paused'::character varying])::text[]));
-  JRC_SCHEMA_SQL_d08418ae7589
+  execute <<~'JRC_SCHEMA_SQL_7b7dc50d3c15'
+    CREATE UNIQUE INDEX jrc_sd_ola_active_kind_unique ON public.jrc_service_desk_ola_clocks USING btree (account_id, unit_id, ticket_id, kind) WHERE ((state)::text = ANY ((ARRAY['running'::character varying, 'paused'::character varying])::text[]));
+  JRC_SCHEMA_SQL_7b7dc50d3c15
 
   execute <<~'JRC_SCHEMA_SQL_55dbdcbcc29f'
     DROP INDEX "jrc_sd_pending_deadline_scan";
@@ -8254,6 +9160,30 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     CREATE INDEX rel_cadence_due ON public.jrc_relationship_cadence_steps USING btree (due_at) WHERE ((state)::text = 'pending'::text);
   JRC_SCHEMA_SQL_99106d1a608e
 
+  execute <<~'JRC_SCHEMA_SQL_fd2b94519d0a'
+    DROP INDEX "rel_survey_automatic_cycle";
+  JRC_SCHEMA_SQL_fd2b94519d0a
+
+  execute <<~'JRC_SCHEMA_SQL_700420c4227d'
+    CREATE UNIQUE INDEX rel_survey_automatic_cycle ON public.jrc_relationship_surveys USING btree (account_id, source_id, cycle_key) WHERE automatic_service_desk;
+  JRC_SCHEMA_SQL_700420c4227d
+
+  execute <<~'JRC_SCHEMA_SQL_f8175bda7fec'
+    DROP INDEX "rel_survey_automatic_unit";
+  JRC_SCHEMA_SQL_f8175bda7fec
+
+  execute <<~'JRC_SCHEMA_SQL_52560ede077b'
+    CREATE UNIQUE INDEX rel_survey_automatic_unit ON public.jrc_relationship_survey_rules USING btree (account_id, automatic_unit_id) WHERE (automatic_unit_id IS NOT NULL);
+  JRC_SCHEMA_SQL_52560ede077b
+
+  execute <<~'JRC_SCHEMA_SQL_5583e5ffabbc'
+    DROP INDEX "rel_survey_closure_event";
+  JRC_SCHEMA_SQL_5583e5ffabbc
+
+  execute <<~'JRC_SCHEMA_SQL_32b44fb47365'
+    CREATE UNIQUE INDEX rel_survey_closure_event ON public.jrc_relationship_survey_dispatch_decisions USING btree (account_id, closure_event_id) WHERE (closure_event_id IS NOT NULL);
+  JRC_SCHEMA_SQL_32b44fb47365
+
   execute <<~'JRC_SCHEMA_SQL_8dda31ee5c9b'
     DROP INDEX "rel_survey_origin_cycle_rule";
   JRC_SCHEMA_SQL_8dda31ee5c9b
@@ -8277,6 +9207,14 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
   execute <<~'JRC_SCHEMA_SQL_9cf9b1233ad8'
     CREATE UNIQUE INDEX rel_unique_contact ON public.jrc_relationship_assignments USING btree (account_id, contact_id) WHERE (contact_id IS NOT NULL);
   JRC_SCHEMA_SQL_9cf9b1233ad8
+
+  execute <<~'JRC_SCHEMA_SQL_886c798aead0'
+    DROP INDEX "sd_reply_identity_active_inbox";
+  JRC_SCHEMA_SQL_886c798aead0
+
+  execute <<~'JRC_SCHEMA_SQL_5a07e8fae451'
+    CREATE UNIQUE INDEX sd_reply_identity_active_inbox ON public.jrc_service_desk_reply_identities USING btree (ticket_id, inbox_id) WHERE (revoked_at IS NULL);
+  JRC_SCHEMA_SQL_5a07e8fae451
 
   execute <<~'JRC_SCHEMA_SQL_f0cb2e035533'
     CREATE OR REPLACE FUNCTION public.accounts_after_insert_row_tr()
@@ -8395,6 +9333,54 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
      LANGUAGE plpgsql
     AS $function$ BEGIN IF NEW IS DISTINCT FROM OLD THEN RAISE EXCEPTION 'jrc_effect_receipt_immutable' USING ERRCODE = '23514'; END IF; RETURN NEW; END $function$
   JRC_SCHEMA_SQL_5ef513db2e3c
+
+  execute <<~'JRC_SCHEMA_SQL_fe3eee65373b'
+    CREATE OR REPLACE FUNCTION public.jrc_history_origin_immutable()
+     RETURNS trigger
+     LANGUAGE plpgsql
+     SET search_path TO 'pg_catalog', 'public'
+    AS $function$
+    BEGIN
+      IF NEW.origin_context IS DISTINCT FROM OLD.origin_context THEN
+        RAISE EXCEPTION 'JRC_HISTORY_ORIGIN_IMMUTABLE';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  JRC_SCHEMA_SQL_fe3eee65373b
+
+  execute <<~'JRC_SCHEMA_SQL_d84f5ed38c46'
+    CREATE OR REPLACE FUNCTION public.jrc_live_receipt_immutable()
+     RETURNS trigger
+     LANGUAGE plpgsql
+     SET search_path TO 'pg_catalog', 'public'
+    AS $function$
+    BEGIN
+      IF ROW(NEW.id,NEW.account_id,NEW.inbox_id,NEW.organization_id,NEW.integration_id,NEW.instance_id,
+             NEW.broker_message_id,NEW.destination_revision,NEW.conversation_id,NEW.envelope,NEW.request_hash,
+             NEW.blob_id,NEW.access_token_sha256,NEW.created_at)
+         IS DISTINCT FROM
+         ROW(OLD.id,OLD.account_id,OLD.inbox_id,OLD.organization_id,OLD.integration_id,OLD.instance_id,
+             OLD.broker_message_id,OLD.destination_revision,OLD.conversation_id,OLD.envelope,OLD.request_hash,
+             OLD.blob_id,OLD.access_token_sha256,OLD.created_at)
+         OR (NEW.user_id IS DISTINCT FROM OLD.user_id AND NEW.user_id IS NOT NULL)
+         OR (NEW.access_token_id IS DISTINCT FROM OLD.access_token_id AND NEW.access_token_id IS NOT NULL)
+         OR (OLD.state='PERSISTED' AND ROW(NEW.state,NEW.message_id,NEW.staged_bytes,NEW.published_at)
+                                    IS DISTINCT FROM ROW(OLD.state,OLD.message_id,OLD.staged_bytes,OLD.published_at))
+         OR (OLD.state='MEDIA_PENDING' AND NEW.state='MEDIA_PENDING' AND NEW.staged_bytes IS DISTINCT FROM OLD.staged_bytes)
+      THEN RAISE EXCEPTION 'JRC_LIVE_RECEIPT_IMMUTABLE'; END IF;
+      RETURN NEW;
+    END;
+    $function$
+  JRC_SCHEMA_SQL_d84f5ed38c46
+
+  execute <<~'JRC_SCHEMA_SQL_6635904880b1'
+    CREATE OR REPLACE FUNCTION public.jrc_migration_event_guard()
+     RETURNS trigger
+     LANGUAGE plpgsql
+     SET search_path TO 'pg_catalog', 'public'
+    AS $function$ BEGIN IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 AND ( NOT EXISTS (SELECT 1 FROM public.accounts WHERE id = OLD.account_id) OR NOT EXISTS (SELECT 1 FROM public.jrc_migration_batches WHERE id = OLD.batch_id) ) THEN RETURN OLD; ELSIF TG_OP = 'UPDATE' AND pg_trigger_depth() > 1 AND OLD.user_id IS NOT NULL AND NEW.user_id IS NULL AND (to_jsonb(NEW) - 'user_id') IS NOT DISTINCT FROM (to_jsonb(OLD) - 'user_id') AND NOT EXISTS (SELECT 1 FROM public.users WHERE id = OLD.user_id) THEN RETURN NEW; END IF; RAISE EXCEPTION 'Migration history is append-only' USING ERRCODE = '23514'; END; $function$
+  JRC_SCHEMA_SQL_6635904880b1
 
   execute <<~'JRC_SCHEMA_SQL_7f4ae9c15df6'
     CREATE OR REPLACE FUNCTION public.jrc_native_responder_config_fence()
@@ -8567,9 +9553,25 @@ ActiveRecord::Schema[7.1].define(version: 2026_10_20_201000) do
     CREATE TRIGGER jrc_ap_request_guard BEFORE DELETE OR UPDATE ON jrc_approvals_requests FOR EACH ROW EXECUTE FUNCTION jrc_ap_request_guard();
   JRC_SCHEMA_SQL_a9a593e95eda
 
+  execute <<~'JRC_SCHEMA_SQL_04e34a7fe7ce'
+    CREATE TRIGGER jrc_history_origin_immutable BEFORE UPDATE ON jrc_broker_history_receipts FOR EACH ROW EXECUTE FUNCTION jrc_history_origin_immutable();
+  JRC_SCHEMA_SQL_04e34a7fe7ce
+
+  execute <<~'JRC_SCHEMA_SQL_4e9f64b88efa'
+    CREATE TRIGGER jrc_live_receipt_immutable BEFORE UPDATE ON jrc_broker_live_receipts FOR EACH ROW EXECUTE FUNCTION jrc_live_receipt_immutable();
+  JRC_SCHEMA_SQL_4e9f64b88efa
+
   execute <<~'JRC_SCHEMA_SQL_2c7633192b4d'
     CREATE TRIGGER jrc_effect_receipt_immutable BEFORE UPDATE ON jrc_flow_effect_receipts FOR EACH ROW EXECUTE FUNCTION jrc_effect_receipt_immutable();
   JRC_SCHEMA_SQL_2c7633192b4d
+
+  execute <<~'JRC_SCHEMA_SQL_9da8f3a6aa81'
+    CREATE TRIGGER jrc_migration_event_rows BEFORE DELETE OR UPDATE ON jrc_migration_events FOR EACH ROW EXECUTE FUNCTION jrc_migration_event_guard();
+  JRC_SCHEMA_SQL_9da8f3a6aa81
+
+  execute <<~'JRC_SCHEMA_SQL_b780ed2b2bc1'
+    CREATE TRIGGER jrc_migration_event_truncate BEFORE TRUNCATE ON jrc_migration_events FOR EACH STATEMENT EXECUTE FUNCTION jrc_migration_event_guard();
+  JRC_SCHEMA_SQL_b780ed2b2bc1
 
   execute <<~'JRC_SCHEMA_SQL_a8f49adde71a'
     CREATE TRIGGER jrc_nico_send_fact_guard BEFORE UPDATE ON jrc_nico_broker_send_operations FOR EACH ROW EXECUTE FUNCTION jrc_nico_preserve_send_fact();

@@ -71,9 +71,11 @@ export function createServiceDeskLifecycleClient(http) {
         'rule_key',
         'expected_lock_version',
         'expected_policy_version_id',
+        'operational_closure',
         'reason_code',
         'note',
         'solution',
+        'closing_reason',
         'evidence_note_ids',
         'fields',
       ]);
@@ -114,10 +116,14 @@ export function createServiceDeskLifecycleClient(http) {
         },
         signal
       ),
-    services: (account, unit, page, signal) =>
+    services: (account, unit, page, signal, internalOnly = false) =>
       get(
         `${root(account)}/service_definitions`,
-        { unit_id: id(unit), page: id(page) },
+        {
+          unit_id: id(unit),
+          page: id(page),
+          ...(internalOnly ? { internal_only: true } : {}),
+        },
         signal
       ),
     service: (account, record, signal) =>

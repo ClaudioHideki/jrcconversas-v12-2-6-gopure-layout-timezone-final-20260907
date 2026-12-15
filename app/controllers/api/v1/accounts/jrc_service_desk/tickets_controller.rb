@@ -14,12 +14,15 @@ class Api::V1::Accounts::JrcServiceDesk::TicketsController < Api::V1::Accounts::
   end
 
   def create
-    values = body_values(%w[unit_id ticket conversation_id service_id files])
+    values = body_values(%w[unit_id ticket conversation_id service_id files internal_request])
     unit = policy_scope(::JrcServiceDesk::Unit).find(::JrcServiceDesk::Input.id(values.fetch('unit_id')))
     authorize ::JrcServiceDesk::Ticket.new(account: Current.account, unit: unit), :create?
+    internal_request = values.fetch('internal_request', false)
+    internal_request = true if internal_request == 'true' # Multipart form transport.
+    raise ArgumentError unless [true, false].include?(internal_request)
     ticket = ::JrcServiceDesk::CreateTicketWorkflowService.new(user_context: pundit_user).call(
       unit_id: unit.id, attributes: creation_attributes(values.fetch('ticket')), conversation_id: values['conversation_id'],
-      service_id: values['service_id'], files: values.fetch('files', []),
+      service_id: values['service_id'], files: values.fetch('files', []), internal_request: internal_request,
       idempotency_key: request.headers['Idempotency-Key'])
     link_id = values['conversation_id'] && ticket.ticket_conversations.find_by(conversation_id: ::JrcServiceDesk::Input.id(values['conversation_id']))&.id
     opening_note = if values.fetch('files', []).any?
@@ -42,6 +45,39 @@ class Api::V1::Accounts::JrcServiceDesk::TicketsController < Api::V1::Accounts::
     ticket = ::JrcServiceDesk::AssignTicketService.new(user_context: pundit_user).call(
       ticket_id: strict_ticket.id, attributes: values.fetch('assignment'), expected_lock_version: values.fetch('expected_lock_version'))
     acknowledged(ticket, 'assign')
+  end
+
+  def destroy
+    authorize strict_ticket, :destroy?
+    values = body_values(%w[expected_lock_version reason])
+    ticket = ::JrcServiceDesk::DeleteTicketService.new(user_context: pundit_user).call(
+      ticket_id: strict_ticket.id, expected_lock_version: values.fetch('expected_lock_version'), reason: values.fetch('reason'))
+    acknowledged(ticket, 'delete')
+  end
+
+  def update_note
+    authorize strict_ticket, :show?
+    values = body_values(%w[note reason])
+    note = ::JrcServiceDesk::UpdateNoteService.new(user_context: pundit_user).call(
+      ticket_id: strict_ticket.id, note_id: params[:record_id], attributes: values.fetch('note'), reason: values.fetch('reason'),
+      idempotency_key: request.headers['Idempotency-Key'])
+    acknowledged(strict_ticket, 'update_note', result_id: note.id)
+  end
+
+  def destroy_note
+    authorize strict_ticket, :show?
+    values = body_values(%w[reason])
+    note = ::JrcServiceDesk::WithdrawNoteService.new(user_context: pundit_user).call(
+      ticket_id: strict_ticket.id, note_id: params[:record_id], reason: values.fetch('reason'))
+    acknowledged(strict_ticket, 'delete_note', result_id: note.id)
+  end
+
+  def destroy_attachment
+    authorize strict_ticket, :show?
+    values = body_values(%w[reason])
+    ::JrcServiceDesk::WithdrawNoteService.new(user_context: pundit_user).call(
+      ticket_id: strict_ticket.id, note_id: params[:record_id], attachment_id: params[:attachment_id], reason: values.fetch('reason'))
+    acknowledged(strict_ticket, 'delete_attachment', result_id: params[:attachment_id])
   end
 
   def transfer

@@ -39,7 +39,7 @@ RSpec.describe 'Service Desk operational deadline and reviewed batches' do
     record = approval
     JrcServiceDesk::ApprovalDeadlineExecution.new(user_context: sd_context).call(approval_id: record.id)
     expect(record.reload.approver_membership_id).to eq(sd_membership.id)
-    expect(JrcServiceDesk::RuleExecution.count).to eq(0)
+    expect(JrcServiceDesk::RuleExecution.where(account: sd_account).count).to eq(0)
   end
 
   it 'does not apply a new policy retroactively to unbound approvals' do
@@ -47,7 +47,7 @@ RSpec.describe 'Service Desk operational deadline and reviewed batches' do
     publish_deadline
     JrcServiceDesk::ApprovalDeadlineExecution.new(user_context: sd_context).call(approval_id: record.id)
     expect(record.reload.deadline_rule_version_id).to be_nil
-    expect(JrcServiceDesk::RuleExecution.count).to eq(0)
+    expect(JrcServiceDesk::RuleExecution.where(account: sd_account).count).to eq(0)
   end
 
   it 'honors a later OFF version and does not invent a fallback executor' do
@@ -56,7 +56,7 @@ RSpec.describe 'Service Desk operational deadline and reviewed batches' do
     publish_deadline(expected: 1, enabled: false)
     JrcServiceDesk::ApprovalDeadlineExecution.new(user_context: sd_context).call(approval_id: record.id)
     expect(record.reload.history).to be_empty
-    expect(JrcServiceDesk::RuleExecution.count).to eq(0)
+    expect(JrcServiceDesk::RuleExecution.where(account: sd_account).count).to eq(0)
   end
 
   it 'blocks deadline execution after executor membership revocation' do
@@ -142,7 +142,7 @@ RSpec.describe 'Service Desk operational deadline and reviewed batches' do
       end
       expect(ticket.ticket_notes.count).to eq(1)
       expect(ticket.ticket_notes.first.visibility).to eq(visibility)
-      expect(JrcServiceDesk::NotificationDelivery.count).to eq(0)
+      expect(JrcServiceDesk::NotificationDelivery.where(account: sd_account).count).to eq(0)
       result = batch_service.readback(unit_id: sd_unit.id, incident_id: parent.id, idempotency_key: 'progress')
       expect(result['note_ids']).to eq([ticket.ticket_notes.first.id.to_s])
     end

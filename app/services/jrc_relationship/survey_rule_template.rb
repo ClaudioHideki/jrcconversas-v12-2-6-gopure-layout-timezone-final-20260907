@@ -27,10 +27,18 @@ class JrcRelationship::SurveyRuleTemplate
   end
 
   def self.delivery(survey, conversation, url)
+    return automatic_delivery(survey, conversation, url) if survey.automatic_service_desk?
+
     config = survey.rule_snapshot.dig('settings', 'whatsapp_template')
     return if config.nil?
 
     rule = survey.rule.reload
+    selected = rule.effective_settings.dig('service_desk_model', 'channels', 'whatsapp')
+    if selected
+      raise ArgumentError, 'Survey template configuration changed' unless selected['enabled'] && config == selected['whatsapp_template']
+      rule = rule.dup
+      rule.settings = rule.settings.merge('channel' => 'whatsapp', 'delivery_inbox_id' => selected['inbox_id'], 'whatsapp_template' => selected['whatsapp_template'])
+    end
     new(rule).validate!
     raise ArgumentError, 'Survey template configuration changed' unless config == rule.effective_settings['whatsapp_template']
     raise ArgumentError, 'Survey template inbox changed' unless config['inbox_id'].to_s == conversation.inbox_id.to_s
@@ -39,6 +47,24 @@ class JrcRelationship::SurveyRuleTemplate
     params['processed_params'] = substitute(params.fetch('processed_params'), url)
     { template_params: params, content: substitute(config.fetch('content'), url),
       revision: config.fetch('template_fingerprint') }
+  end
+
+  def self.automatic_delivery(survey, conversation, url)
+    route = survey.metadata.fetch('automatic_route')
+    config = route['whatsapp_template']
+    return unless config
+
+    current = survey.rule.reload.settings.fetch('automatic_service_desk')
+    raise ArgumentError, 'Survey template configuration changed' unless current.dig('templates', 'whatsapp') == config &&
+      current.dig('inboxes', 'whatsapp').to_s == conversation.inbox_id.to_s && config['inbox_id'].to_s == conversation.inbox_id.to_s
+
+    params = config.fetch('template_params').deep_dup
+    template = JrcRelationship::SurveyTemplateSelection.new(account_id: survey.account_id, inbox: conversation.inbox, params: params)
+    raise ArgumentError, 'Survey template revision changed' unless template.fingerprint == config['template_fingerprint'] &&
+      template.body_texts.any? { |text| text.to_s.include?(LINK_MARKER) } && config.fetch('content').include?(LINK_MARKER)
+
+    params['processed_params'] = substitute(params.fetch('processed_params'), url)
+    { template_params: params, content: substitute(config.fetch('content'), url), revision: template.fingerprint }
   end
 
   def self.valid_message?(survey, message)

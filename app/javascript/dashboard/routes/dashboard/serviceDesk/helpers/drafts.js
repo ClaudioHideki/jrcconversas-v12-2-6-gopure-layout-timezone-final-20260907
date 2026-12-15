@@ -61,6 +61,8 @@ export function createTicketDraft(
   });
   if (customerMaster && draft.company_id)
     ticket.company_id = id(draft.company_id);
+  if (customerMaster && draft.establishment_company_id)
+    ticket.establishment_company_id = id(draft.establishment_company_id);
   if (draft.assignee_id && draft.use_channel_routing !== true)
     ticket.assignee_account_user_id = id(draft.assignee_id);
   if (
@@ -87,6 +89,10 @@ export function updateTicketDraft(draft, record, customerMaster = false) {
     ticket: {
       title: text(draft.title),
       description: text(draft.description),
+      ...(Object.hasOwn(draft, 'requester_id') &&
+      String(draft.requester_id) !== String(record.requester?.id)
+        ? { requester_id: id(draft.requester_id) }
+        : {}),
       ...(customerMaster &&
       String(draft.company_id || '') !== String(record.company?.id || '')
         ? { company_id: draft.company_id ? id(draft.company_id) : null }

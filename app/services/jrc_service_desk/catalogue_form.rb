@@ -9,6 +9,10 @@ class JrcServiceDesk::CatalogueForm
     values = JrcServiceDesk::Input.attributes(parameters, %w[unit_id service_id ticket_type_id category_id subcategory_id])
     Pundit.authorize(@context.to_h, :lookup, :index?, policy_class: JrcServiceDesk::LookupPolicy)
     unit = @context.unit_scope.find(JrcServiceDesk::Input.id(values.fetch('unit_id')))
+    JrcServiceDesk::EmployeeAccess.verify_service!(@context, unit.id, values['service_id'].presence)
+    if JrcServiceDesk::EmployeeAccess.restricted?(@context) && values.except('unit_id', 'service_id').values.any?(&:present?)
+      raise Pundit::NotAuthorizedError
+    end
     records = selected_records(values, unit)
     payload = definition_payload(unit, records).merge(restrictions(records.first))
     payload.merge(revision: JrcServiceDesk::CanonicalJson.digest(payload))
@@ -69,7 +73,10 @@ class JrcServiceDesk::CatalogueForm
 
   def defaults(service)
     member = service&.default_assignee_membership
-    allowed = member && @context.capability?(:tickets_assign)
+    candidate = service && JrcServiceDesk::Ticket.new(account: service.account, unit: service.unit,
+                                                      queue: service.default_queue, team_id: service.default_queue&.team_id)
+    allowed = member && @context.capability?(:tickets_assign) &&
+              JrcServiceDesk::AssignmentEligibility.new(membership: member, ticket: candidate).reason.nil?
     { priority_id: service&.default_priority_id&.to_s, queue_id: service&.default_queue_id&.to_s,
       assignee_account_user_id: allowed ? member.account_user_id.to_s : nil,
       priority: named(service&.default_priority), queue: named(service&.default_queue),

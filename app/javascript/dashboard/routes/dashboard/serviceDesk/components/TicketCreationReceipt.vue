@@ -5,10 +5,29 @@ import Button from 'dashboard/components-next/button/Button.vue';
 import Panel from './ServiceDeskPanel.vue';
 import TicketProtocol from './TicketProtocol.vue';
 
-const props = defineProps({ ticket: { type: Object, required: true } });
+const props = defineProps({
+  ticket: { type: Object, required: true },
+  closeLabel: { type: Boolean, default: false },
+});
 const emit = defineEmits(['open', 'list', 'createAnother']);
 const { t } = useI18n();
 const fields = computed(() => [
+  ...(props.ticket.establishment
+    ? [
+        {
+          label: t('PORTAL.STORE'),
+          value:
+            props.ticket.establishment.store_code +
+            ' — ' +
+            props.ticket.establishment.name,
+        },
+        { label: t('PORTAL.TAX_ID'), value: props.ticket.establishment.cnpj },
+        {
+          label: t('PORTAL.CLUSTER'),
+          value: props.ticket.establishment.cluster,
+        },
+      ]
+    : []),
   {
     label: t('JRC_SERVICE_DESK.FIELDS.status'),
     value: props.ticket.status?.name,
@@ -57,7 +76,11 @@ const fields = computed(() => [
         @click="emit('open', ticket.id)"
       />
       <Button
-        :label="t('JRC_SERVICE_DESK.SCREENS.tickets')"
+        :label="
+          closeLabel
+            ? t('JRC_SERVICE_DESK.COMMON.close')
+            : t('JRC_SERVICE_DESK.SCREENS.tickets')
+        "
         variant="outline"
         @click="emit('list')"
       />

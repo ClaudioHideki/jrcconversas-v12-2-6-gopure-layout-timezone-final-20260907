@@ -66,7 +66,7 @@ RSpec.describe JrcServiceDesk::ClockMonitoringJob do
     expect(event.actor_membership_id).to eq(sd_membership.id)
     expect(event.data).to include('clock_id' => clock.id, 'clock_kind' => 'attendance', 'percent' => 70,
                                 'elapsed_seconds' => 3000.0, 'policy_digest' => clock.sla_cycle.lifecycle_policy_version.digest)
-    expect(JrcServiceDesk::NotificationDelivery.count).to eq(0)
+    expect(JrcServiceDesk::NotificationDelivery.where(account: sd_account).count).to eq(0)
   end
 
   it 'does not borrow another clock or its manual policy when evaluating one automatically approved clock' do
@@ -190,15 +190,19 @@ RSpec.describe JrcServiceDesk::ClockMonitoringJob do
     end
 
     it 'monitors the real queue clock and persists one immutable breach proof without a customer delivery' do
-      clock = start_ola
-      travel 61.seconds
-      described_class.perform_now
-      described_class.perform_now
+      expect(SendReplyJob).not_to receive(:perform_later)
+      clock = nil
+      expect do
+        clock = start_ola
+        travel 61.seconds
+        described_class.perform_now
+        described_class.perform_now
+      end.not_to change(Message, :count)
       rows = monitoring_events.order(:event_type)
       expect(rows.pluck(:event_type)).to eq(%w[clock_threshold_reached clock_violated])
       expect(rows.all? { |row| row.actor_membership_id == sd_membership.id && row.data['clock_id'] == clock.id }).to be(true)
       expect(rows.all? { |row| row.data['clock_kind'] == 'ola' && row.data['policy_digest'] == clock.policy_revision }).to be(true)
-      expect(Message.count).to eq(0)
+      expect(Message.where(account: sd_account)).to be_empty
     end
 
     it 'stops a queued policy binding after its queue configuration is changed or disabled' do

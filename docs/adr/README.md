@@ -41,3 +41,6 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 
 
 - [0017 — Produtos compactos e detalhes recolhidos nas propostas](0017-propostas-layout-produtos.md).
+
+
+- [0018 — Integração seletiva do Service Desk Lab2](0018-integrar-service-desk-lab2.md) — implementação e validação funcional local concluídas; sem liberação remota.

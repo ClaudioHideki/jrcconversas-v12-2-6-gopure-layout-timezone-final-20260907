@@ -26,6 +26,12 @@ const permissions = value =>
     : {};
 const named = value =>
   object(value) ? { id: id(value.id), name: text(value.name) } : null;
+const ticketPhase = value => {
+  requireValue(
+    ['open', 'waiting', 'resolved', 'closed', 'cancelled'].includes(value)
+  );
+  return value;
+};
 const stamp = value => {
   if (value === null || value === undefined) return null;
   requireValue(typeof value === 'string' && Number.isFinite(Date.parse(value)));
@@ -56,6 +62,26 @@ export function decodeContext(payload, identity) {
       name: text(unit.name),
       operator_company: named(unit.operator_company),
       permissions: permissions(unit.permissions),
+      ...(unit.employee_only === true ? { employee_only: true } : {}),
+      ...(unit.self_assignee
+        ? { self_assignee: named(unit.self_assignee) }
+        : {}),
+      ...(unit.internal_intake
+        ? {
+            internal_intake: {
+              requester: {
+                name: text(unit.internal_intake.requester?.name),
+                email: text(unit.internal_intake.requester?.email),
+              },
+              primary: named(unit.internal_intake.primary),
+              observer: named(unit.internal_intake.observer),
+              queue: named(unit.internal_intake.queue),
+              assignees: (
+                unit.internal_intake.assignees || [unit.internal_intake.primary]
+              ).map(named),
+            },
+          }
+        : {}),
       ...(unit.initial_status
         ? { initial_status: named(unit.initial_status) }
         : {}),
@@ -116,6 +142,9 @@ export function decodeRecord(row, context, resource) {
       ...record,
       title: text(row.title),
       number: text(row.number),
+      labels: Array.isArray(row.labels)
+        ? row.labels.map(value => text(value))
+        : [],
       ...(Object.hasOwn(row, 'opened_at')
         ? { opened_at: stamp(row.opened_at) }
         : {}),
@@ -128,6 +157,9 @@ export function decodeRecord(row, context, resource) {
         : {}),
       service: named(row.service),
       status: named(row.status),
+      ...(Object.hasOwn(row, 'status_phase')
+        ? { status_phase: ticketPhase(row.status_phase) }
+        : {}),
       priority: named(row.priority),
       category: named(row.category),
       ticket_type: named(row.ticket_type),
@@ -145,11 +177,24 @@ export function decodeRecord(row, context, resource) {
           }
         : {}),
       ...(Object.hasOwn(row, 'company') ? { company: named(row.company) } : {}),
+      establishment: object(row.establishment)
+        ? {
+            id: id(row.establishment.id),
+            name: text(row.establishment.name),
+            store_code: text(row.establishment.store_code),
+            cnpj: text(row.establishment.cnpj),
+            cluster: text(row.establishment.cluster),
+            legal_name: text(row.establishment.legal_name),
+          }
+        : null,
       requester: object(row.requester)
         ? {
             ...named(row.requester),
             ...(Object.hasOwn(row.requester, 'phone_number')
               ? { phone_number: text(row.requester.phone_number) }
+              : {}),
+            ...(Object.hasOwn(row.requester, 'email')
+              ? { email: text(row.requester.email) }
               : {}),
           }
         : null,
@@ -200,7 +245,11 @@ export function decodeRecord(row, context, resource) {
         }
       : {}),
     ...(resource === 'requesters'
-      ? { phone_number: text(row.phone_number) }
+      ? {
+          phone_number: text(row.phone_number),
+          email: text(row.email),
+          company_id: row.company_id == null ? null : id(row.company_id),
+        }
       : {}),
     ...(resource === 'assignees' && row.membership_id
       ? { membership_id: id(row.membership_id) }

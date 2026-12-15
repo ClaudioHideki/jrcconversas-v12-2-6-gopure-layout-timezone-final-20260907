@@ -2,12 +2,34 @@
 
 # Invoked only inside LifecycleTransitionService's authorized unit/ticket transaction.
 class JrcServiceDesk::LifecycleClocks
-  def initialize(ticket:, version:, actor:, now:)
+  def initialize(ticket:, version:, actor:, now:, closure_rules: nil)
     @ticket, @version, @actor, @now = ticket, version, actor, now
     @settings = version.definition.fetch('sla')
+    @closure_rules = closure_rules || version.rules
   end
 
-  def run!(rule:, reason:, reopening:)
+  # Authorized intake has already selected and verified an explicit snapshot.
+  # Reads and legacy tickets never initialize a cycle implicitly.
+  def start!
+    raise JrcServiceDesk::LifecycleDependencyError unless @settings['mode'] == 'calendar_snapshot'
+
+    @ticket.sla_cycles.order(number: :desc).first || create_cycle!(@ticket.latest_sla_snapshot, @ticket.opened_at)
+  end
+
+  def run!(rule:, reason:, reopening:, operational_closure: false)
+    cycle = @ticket.sla_cycles.order(number: :desc).first
+    if operational_closure && @settings['mode'] == 'calendar_snapshot'
+      kinds = (cycle&.lifecycle_policy_version || @version).rules.clock_kinds
+      pending_reason = JrcServiceDesk::SlaConfigurationState.reason(cycle&.sla_snapshot || @ticket.latest_sla_snapshot, kinds)
+      pending_reason ||= 'result_unavailable' if cycle && cycle.sla_clocks.pluck(:kind).sort != kinds.sort
+      if pending_reason
+        pause = @ticket.lifecycle_pauses.find_by(ended_at: nil)
+        close_pause!(pause) if pause
+        cycle&.sla_clocks&.where(state: %w[running paused])&.update_all(state: 'stopped', achieved_at: nil, anchor_at: @now)
+        return { 'mode' => 'calendar_snapshot', 'cycle_id' => cycle&.id, 'calculation_pending' => true,
+                 'pending_reason' => pending_reason, 'clocks' => [] }
+      end
+    end
     pause = @ticket.lifecycle_pauses.find_by(ended_at: nil)
     if rule['action'] == 'pause'
       raise ArgumentError, 'Ticket already paused' if pause
@@ -28,7 +50,18 @@ class JrcServiceDesk::LifecycleClocks
     if reopening && !cycle
       raise JrcServiceDesk::LifecycleDependencyError, 'Reopening requires the historical SLA cycle; no cycle was fabricated'
     end
-    cycle ||= create_cycle!(@ticket.latest_sla_snapshot, @ticket.opened_at)
+    unless cycle
+      pending_reason = JrcServiceDesk::SlaConfigurationState.reason(@ticket.latest_sla_snapshot, @version.rules.clock_kinds)
+      completed_without_cycle = @ticket.lifecycle_transitions.where(action: %w[resolve close]).exists?
+      pending_reason ||= 'result_unavailable' if completed_without_cycle
+      if pending_reason && (operational_closure || @closure_rules.permits_unconfigured_closure?(rule['action']))
+        close_pause!(pause) if pause
+        return { 'mode' => 'calendar_snapshot', 'cycle_id' => nil, 'calculation_pending' => true,
+                 'pending_reason' => pending_reason, 'clocks' => [] }
+      end
+      raise JrcServiceDesk::LifecycleDependencyError, 'Historical completion has no measured cycle' if completed_without_cycle
+      cycle = create_cycle!(@ticket.latest_sla_snapshot, @ticket.opened_at)
+    end
     previous_cycle = nil
     if reopening && reopening['sla_cycle'] == 'new_cycle'
       # Preserve old clock state as historical; unfinished clocks stop at the boundary.
@@ -99,9 +132,9 @@ class JrcServiceDesk::LifecycleClocks
   def self.verify_snapshot!(snapshot, clock_kinds: nil)
     raise JrcServiceDesk::LifecycleDependencyError, 'SLA/calendar snapshot is required' unless snapshot
     targets = snapshot.policy_conditions['clock_budgets_seconds']
-    kinds = clock_kinds || (targets.is_a?(Hash) && targets.key?('attendance') ? JrcServiceDesk::LifecycleRules::ATTENDANCE_CLOCKS : JrcServiceDesk::LifecycleRules::CLOCKS)
+    kinds = clock_kinds || ((targets.is_a?(Hash) && targets.key?('attendance')) ? JrcServiceDesk::LifecycleRules::ATTENDANCE_CLOCKS : JrcServiceDesk::LifecycleRules::CLOCKS)
     unless targets.is_a?(Hash) && targets.keys.sort == kinds.sort &&
-           targets.values.all? { |n| n.is_a?(Integer) && n.positive? && n <= 2**53 - 1 }
+           targets.values.all? { |n| n.is_a?(Integer) && n.positive? && n <= ((2**53) - 1) }
       raise JrcServiceDesk::LifecycleDependencyError, 'Explicit budgets matching the published clock policy are required in the snapshot'
     end
     JrcServiceDesk::SnapshotCalendar.new(timezone: snapshot.timezone, conditions: snapshot.calendar_conditions)

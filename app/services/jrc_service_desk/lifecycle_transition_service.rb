@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 class JrcServiceDesk::LifecycleTransitionService < JrcServiceDesk::BaseService
-  FIELDS = %w[rule_key expected_lock_version expected_policy_version_id reason_code note solution evidence_note_ids fields].freeze
-
+  FIELDS = %w[rule_key expected_lock_version expected_policy_version_id reason_code closing_reason note solution evidence_note_ids fields operational_closure].freeze
   def call(ticket_id:, attributes:, idempotency_key:, execution_command: nil)
     data = JrcServiceDesk::Input.attributes(attributes, FIELDS)
     key = JrcServiceDesk::Input.request_key(idempotency_key)
@@ -18,7 +17,15 @@ class JrcServiceDesk::LifecycleTransitionService < JrcServiceDesk::BaseService
 
       prior = ticket.lifecycle_transitions.find_by(actor_membership_id: actor_membership.id, request_key: key)
       if prior
-        raise Pundit::NotAuthorizedError unless JrcServiceDesk::LifecycleActionPolicy.new(context.to_h, ticket).action?(prior.action)
+        manual = normalized['operational_closure'] == true && !execution_command &&
+          %w[resolve close].include?(prior.action) && JrcServiceDesk::OperationalClosure.allowed?(context, ticket)
+        raise Pundit::NotAuthorizedError unless manual || JrcServiceDesk::LifecycleActionPolicy.new(context.to_h, ticket).action?(prior.action)
+
+        prior_rule = prior.lifecycle_policy_version.rules.rule(prior.rule_key)
+        if !execution_command && (manual || prior.action == 'close' || prior.payload.key?('closing_reason'))
+          prior_rule = JrcServiceDesk::OperationalClosure.rule(prior_rule, context, ticket, unrestricted: manual)
+        end
+        verify_allowed_role!(prior_rule)
         raise JrcServiceDesk::IdempotencyConflict, 'Transition key reused for different input' unless prior.fingerprint == fingerprint
 
         next prior
@@ -28,15 +35,25 @@ class JrcServiceDesk::LifecycleTransitionService < JrcServiceDesk::BaseService
       raise Pundit::NotAuthorizedError, 'No applicable lifecycle policy' unless version
       raise JrcServiceDesk::IdempotencyConflict, 'Policy selection changed; reload' unless version.id == expected_policy
 
-      rule = version.rules.rule(normalized.fetch('rule_key'))
-      raise Pundit::NotAuthorizedError unless JrcServiceDesk::LifecycleActionPolicy.new(context.to_h, ticket).action?(rule.fetch('action'))
+      revision = JrcServiceDesk::ClosureRevisionBinding.new(ticket, version)
+      # Legacy clients may send the same reason only in the configured fields.
+      # Normalize after the replay fingerprint, preserving pre-upgrade request keys.
+      if !normalized.key?('closing_reason') && normalized.dig('fields', 'closing_reason')
+        normalized['closing_reason'] = normalized.dig('fields', 'closing_reason')
+      end
+      rule = revision.rule(version.rules.rule(normalized.fetch('rule_key')))
+      rule = JrcServiceDesk::OperationalClosure.prepare(rule, normalized, context, ticket, automated: execution_command.present?)
+      manual = normalized['operational_closure'] == true && !execution_command
+
+      verify_allowed_role!(rule)
+      raise Pundit::NotAuthorizedError unless manual || JrcServiceDesk::LifecycleActionPolicy.new(context.to_h, ticket).action?(rule.fetch('action'))
       unless JrcServiceDesk::LifecycleActionPolicy.new(context.to_h, ticket).requirements_allowed?(rule.fetch('requirements'))
         raise Pundit::NotAuthorizedError, 'Required lifecycle evidence is outside the permitted content scope'
       end
 
       now = Time.current
       target = validate_transition!(ticket, version, rule)
-      validate_service_approval!(ticket, rule)
+      validate_service_approval!(ticket, rule) unless manual
       version.rules.validate_payload!(rule, normalized, classified: ticket.category_id.present?)
       verify_evidence!(ticket, normalized['evidence_note_ids'])
       origin = JrcServiceDesk::NativeMutationOrigin.new(context: context, ticket: ticket, tool: 'transition_service_ticket',
@@ -54,16 +71,18 @@ class JrcServiceDesk::LifecycleTransitionService < JrcServiceDesk::BaseService
         ticket.save!
         append_event!(ticket, 'lifecycle_policy_bound', 'policy_version_id' => version.id, 'version' => version.version, 'digest' => version.digest)
       end
-      sla = JrcServiceDesk::LifecycleClocks.new(ticket: ticket, version: version, actor: actor_membership, now: now)
-                                           .run!(rule: rule, reason: reason, reopening: reopening)
+      sla = JrcServiceDesk::LifecycleClocks.new(ticket: ticket, version: version, actor: actor_membership, now: now, closure_rules: revision.closure_rules)
+                                           .run!(rule: rule, reason: reason, reopening: reopening, operational_closure: manual)
+      closure_revision = revision.projection
       previous = persist_status!(ticket, target, now)
       transition = ticket.lifecycle_transitions.create!(
         account: context.account, unit: ticket.unit,
         lifecycle_policy_version: version, actor_membership: actor_membership, from_status: previous, to_status: target,
         action: rule['action'], rule_key: rule['key'], request_key: key, fingerprint: fingerprint, occurred_at: now,
-        payload: transition_payload(normalized, previous, target, version, sla).merge('origin' => origin)
+        payload: transition_payload(normalized, previous, target, version, sla).merge('origin' => origin, 'closure_revision' => closure_revision&.stringify_keys)
       )
       append_transition_event!(ticket, transition, previous, sla)
+      audit_closure!(ticket, transition) if transition.action == 'close'
       transition
     end
     dispatch_closure_hooks(result)
@@ -71,6 +90,21 @@ class JrcServiceDesk::LifecycleTransitionService < JrcServiceDesk::BaseService
   end
 
   private
+
+  def audit_closure!(ticket, transition)
+    metadata = { namespace: 'jrc_sd_operational_closure_v1', account_id: ticket.account_id, unit_id: ticket.unit_id,
+                 ticket_id: ticket.id, transition_id: transition.id, account_user_id: actor_membership.account_user_id,
+                 occurred_at: transition.occurred_at.iso8601(6),
+                 closing_reason_sha256: Digest::SHA256.hexdigest(transition.payload['closing_reason'].to_s) }
+    Audited::Audit.create!(auditable: ticket, associated: ticket.unit, user: context.user, action: 'close',
+                           audited_changes: { 'status_id' => [transition.from_status_id, transition.to_status_id] },
+                           comment: JrcServiceDesk::CanonicalJson.dump(metadata), request_uuid: SecureRandom.uuid)
+  end
+
+  def verify_allowed_role!(rule)
+    roles = rule['allowed_account_roles']
+    raise Pundit::NotAuthorizedError if roles && !roles.include?(context.account_user.role)
+  end
 
   def transition_payload(normalized, previous, target, version, sla)
     normalized.except('expected_lock_version', 'expected_policy_version_id').merge(
@@ -89,11 +123,25 @@ class JrcServiceDesk::LifecycleTransitionService < JrcServiceDesk::BaseService
 
   def append_transition_event!(ticket, transition, previous, sla)
     version = transition.lifecycle_policy_version
-    append_event!(ticket, 'lifecycle_transitioned', 'transition_id' => transition.id, 'action' => transition.action,
-                                                    'from_status_id' => previous.id, 'to_status_id' => transition.to_status_id,
-                                                    'policy_version_id' => version.id,
-                                                    'policy_version' => version.version, 'cycle_id' => sla['cycle_id'],
-                                                    'origin' => transition.payload['origin'])
+    data = { 'transition_id' => transition.id, 'action' => transition.action,
+             'from_status_id' => previous.id, 'to_status_id' => transition.to_status_id,
+             'policy_version_id' => version.id,
+             'policy_version' => version.version, 'cycle_id' => sla['cycle_id'],
+             'origin' => transition.payload['origin'] }
+    data['closing_reason'] = transition.payload['closing_reason'] if transition.payload.key?('closing_reason')
+    origin = automatic_survey_origin(ticket) if transition.action == 'close'
+    data['survey_origin'] = origin if origin
+    append_event!(ticket, 'lifecycle_transitioned', data)
+  end
+
+  def automatic_survey_origin(ticket)
+    policy = JrcRelationship::AutomaticServiceDeskSurvey.rule_for(ticket)
+    return unless policy&.active? && JrcRelationship::SurveyEngine.enabled?(ticket.account)
+
+    { 'requester_id' => ticket.requester_id, 'company_id' => ticket.company_id || ticket.requester.company_id,
+      'operator_id' => ticket.operator_company_id, 'team_id' => ticket.team_id,
+      'agent_id' => ticket.assignee_account_user&.user_id || context.user.id,
+      'rule_id' => policy.id, 'rule_version' => policy.version }
   end
 
   def validate_service_approval!(ticket, rule)
@@ -112,19 +160,31 @@ class JrcServiceDesk::LifecycleTransitionService < JrcServiceDesk::BaseService
 
     JrcNico::Helpdesk::Capture.call(ticket: result.ticket, trigger: trigger,
                                     origin_key: "sd:transition:#{result.id}", member: actor_membership.account_user)
+  rescue StandardError => error
+    # The native transition already committed. An optional integration must not
+    # turn a completed closure into a failed request or grant that integration access.
+    Rails.logger.error("service_desk_closure_hook_failed transition=#{result.id} class=#{error.class.name}")
   end
 
   def dispatch_survey(result)
     ticket = result.ticket
+    return if JrcRelationship::AutomaticServiceDeskSurvey.rule_for(ticket)
+
     reopening = ticket.lifecycle_transitions.where(action: 'reopen').order(:id).last
-    JrcRelationship::SurveyEngine.new(
-      source: ticket, cycle_key: "service-desk:ticket:#{ticket.id}:cycle:#{reopening&.id || 'initial'}",
-      member: actor_membership.account_user
-    ).call
+    JrcRelationship::SurveyClosureJob.perform_later(
+      ticket.class.name, ticket.id, "service-desk:ticket:#{ticket.id}:cycle:#{reopening&.id || 'initial'}"
+    )
+  rescue StandardError => error
+    # Closing the ticket must not turn into a failed request after the transition
+    # committed merely because the asynchronous survey queue is unavailable.
+    Rails.logger.error("survey_closure_enqueue_failed ticket=#{ticket.id} class=#{error.class.name}")
   end
 
   def normalize(data)
     result = JrcServiceDesk::CanonicalJson.normalize(data)
+    if result.key?('operational_closure') && ![true, false].include?(result['operational_closure'])
+      raise ArgumentError, 'Operational closure must be boolean'
+    end
     result['expected_lock_version'] = JrcServiceDesk::Input.version(result.fetch('expected_lock_version'))
     result['expected_policy_version_id'] = JrcServiceDesk::Input.id(result.fetch('expected_policy_version_id'))
     result['evidence_note_ids'] ||= []

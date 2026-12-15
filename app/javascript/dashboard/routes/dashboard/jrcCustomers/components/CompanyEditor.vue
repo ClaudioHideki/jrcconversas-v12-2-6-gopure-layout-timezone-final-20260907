@@ -1,5 +1,8 @@
 <script setup>
 import { computed, reactive, ref, watch, onMounted } from 'vue';
+import { useI18n } from 'vue-i18n';
+import portalPt from '../../../../../portal/requester/pt_BR.json';
+import portalEn from '../../../../../portal/requester/en.json';
 import API from 'dashboard/api/jrcCustomers';
 import CompanyPicker from './CompanyPicker.vue';
 import {
@@ -17,6 +20,7 @@ import {
 
 const props = defineProps({ company: { type: Object, default: null } });
 const emit = defineEmits(['saved', 'cancel']);
+const { t } = useI18n({ messages: { pt_BR: portalPt, en: portalEn } });
 
 const textFields = [
   'name',
@@ -79,6 +83,9 @@ watch(
       parent_company_id: value?.parent_company_id || null,
       active: value?.active ?? true,
       description: value?.description || '',
+      storeCode: value?.establishment?.store_code || '',
+      storeCluster: value?.establishment?.cluster || '',
+      storePhones: (value?.establishment?.phones || []).join('\n'),
     });
   },
   { immediate: true }
@@ -120,6 +127,19 @@ const save = async () => {
       revision: props.company?.revision,
     };
     delete payload.tagsText;
+    if (form.storeCode || form.storeCluster || form.storePhones) {
+      payload.establishment = {
+        store_code: form.storeCode,
+        cluster: form.storeCluster,
+        phones: form.storePhones
+          .split(/[,;\n]/)
+          .map(value => value.trim())
+          .filter(Boolean),
+      };
+    }
+    delete payload.storeCode;
+    delete payload.storeCluster;
+    delete payload.storePhones;
     payload.relationship_tags = (payload.relationship_tags || []).filter(
       value => value !== payload.relationship_type
     );
@@ -299,6 +319,37 @@ const save = async () => {
           :class="inputClass"
         />
       </label>
+      <fieldset
+        data-section="structure"
+        data-testid="establishment-fields"
+        class="col-span-full space-y-3 rounded-lg border border-n-weak p-3"
+      >
+        <legend class="px-1 text-sm font-semibold">
+          {{ t('PORTAL.STORE') }}
+        </legend>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="text-sm">
+            {{ t('PORTAL.STORE_CODE') }}
+            <input
+              v-model="form.storeCode"
+              :class="inputClass"
+              maxlength="80"
+            />
+          </label>
+          <label class="text-sm">
+            {{ t('PORTAL.CLUSTER') }}
+            <input
+              v-model="form.storeCluster"
+              :class="inputClass"
+              maxlength="255"
+            />
+          </label>
+        </div>
+        <label class="block text-sm">
+          {{ t('PORTAL.STORE_PHONES') }}
+          <textarea v-model="form.storePhones" :class="inputClass" rows="3" />
+        </label>
+      </fieldset>
     </fieldset>
 
     <p v-if="error" class="mt-4 text-sm text-n-ruby-11" role="alert">

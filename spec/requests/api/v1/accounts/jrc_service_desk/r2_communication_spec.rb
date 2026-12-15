@@ -119,6 +119,40 @@ RSpec.describe 'Service Desk R2 communication HTTP contracts', type: :request do
     expect(response.body).not_to include('Unlinked native payload')
   end
 
+  it 'paginates only ticket attendance through its closure, leaving conversation and audit in their own views' do
+    sd_as_admin!
+    conversation = create(:conversation, account: sd_account, contact: sd_contact)
+    create(:inbox_member, inbox: conversation.inbox, user: sd_user)
+    create(:jrc_sd_conversation_link, ticket: ticket, conversation: conversation)
+    create(:message, account: sd_account, inbox: conversation.inbox, conversation: conversation, content: 'Linked conversation history')
+    note = interaction('Note before closure')
+    closed_status = create(:jrc_sd_status, unit: sd_unit, phase: 'closed', initial: false)
+    ticket.update!(status: closed_status)
+    closure = ticket.ticket_events.create!(account: sd_account, unit: sd_unit, actor_membership: sd_membership,
+                                           event_type: 'lifecycle_transitioned', data: { action: 'close', to_status_id: closed_status.id })
+    delivery = JrcServiceDesk::NotificationDelivery.create!(
+      account: sd_account, unit: sd_unit, ticket: ticket, ticket_event: closure, execution_membership: sd_membership,
+      conversation: conversation, channel: 'email', state: 'blocked', recipient: 'attendance@example.test', reason: 'policy_disabled'
+    )
+    create(:jrc_sd_note, ticket: ticket, author_membership: sd_membership, body: 'Late note', created_at: closure.created_at + 1.second)
+    ticket.ticket_events.create!(account: sd_account, unit: sd_unit, actor_membership: sd_membership,
+                                 event_type: 'ticket_assigned', created_at: closure.created_at + 1.second)
+
+    get "#{base}/timeline", params: { view: 'attendance', per_page: 1 }, headers: headers
+    expect(response).to have_http_status(:ok)
+    first = response.parsed_body.fetch('timeline')
+    expect(first['items'].pluck('key')).to eq(["note:#{note.id}"])
+    get "#{base}/timeline", params: { view: 'attendance', cursor: first.fetch('next_cursor') }, headers: headers
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch('timeline')['items'].pluck('key')).to eq(["event:#{closure.id}"])
+
+    get "#{base}/timeline", params: { view: 'conversations' }, headers: headers
+    expect(response.body).to include('Linked conversation history')
+    expect(response.parsed_body.dig('timeline', 'items').pluck('key')).to include("delivery:#{delivery.id}")
+    get "#{base}/timeline", params: { view: 'history' }, headers: headers
+    expect(response.parsed_body.dig('timeline', 'items').pluck('event_type')).to include('ticket_assigned')
+  end
+
   it 'gates native files on both current source authorization and a verified scanner result without exposing storage URLs' do
     file = fixture_file_upload(Rails.root.join('spec/fixtures/files/jrc_projects_task.txt'), 'text/plain')
     post "#{base}/interactions", params: { note: { body: 'Scanned timeline evidence' }, files: [file] },
@@ -169,6 +203,9 @@ RSpec.describe 'Service Desk R2 communication HTTP contracts', type: :request do
 
   it 'keeps Pundit policy caching distinct from the policy-list action across actual GET routes' do
     sd_as_admin!
+    email = create(:channel_email, account: sd_account)
+    create(:channel_email, account: sd_foreign_account)
+    create(:inbox, account: sd_account)
     get "#{base}/composer_options", headers: headers
     expect(response).to have_http_status(:ok)
     get "#{base}/timeline", headers: headers
@@ -178,9 +215,26 @@ RSpec.describe 'Service Desk R2 communication HTTP contracts', type: :request do
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.values_at('account_id', 'unit_id')).to eq([sd_account.id.to_s, sd_unit.id.to_s])
     expect(response.parsed_body['policies']).to eq([])
+    expect(response.parsed_body['inboxes']).to eq([{ 'id' => email.inbox.id.to_s, 'name' => email.inbox.name, 'channel' => 'email' }])
     sd_account_user.update!(role: 'agent')
     get path, params: { unit_id: sd_unit.id }, headers: headers
     expect(response).to have_http_status(:forbidden)
     expect(response.parsed_body).not_to have_key('policies')
+  end
+
+  it 'saves recipient preferences with controller authorization and denies ordinary agents without changing the contact' do
+    path = "#{base}/recipient_preferences"
+    patch path, params: { channels: ['email'] }, headers: headers, as: :json
+    expect(response).to have_http_status(:forbidden)
+    expect(sd_contact.reload.custom_attributes).not_to have_key(JrcServiceDesk::ContactNotificationPreferences::KEY)
+    sd_as_admin!
+    patch path, params: { channels: ['email'] }, headers: headers, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.values_at('applied', 'channels')).to eq([true, ['email']])
+    get path, headers: headers
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body['channels']).to eq(['email'])
+    expect(sd_contact.reload.custom_attributes[JrcServiceDesk::ContactNotificationPreferences::KEY]).to eq(['email'])
+    expect(Audited::Audit.where(auditable: sd_contact, user: sd_user).last.audited_changes).to have_key(JrcServiceDesk::ContactNotificationPreferences::KEY)
   end
 end

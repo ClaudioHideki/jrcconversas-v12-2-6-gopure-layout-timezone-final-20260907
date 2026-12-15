@@ -44,7 +44,15 @@ class JrcServiceDesk::TicketCatalogue
     definition = JrcServiceDesk::CatalogueFields.new(fields)
     raise ArgumentError, 'Catalogue contains duplicate or unsupported fields' unless definition.valid? && !definition.duplicate_keys?
 
+    establishment_snapshot = @ticket.catalogue_snapshot['establishment']
     @ticket.catalogue_snapshot = { 'form_fields' => fields, 'classification' => classification_snapshot }
+    if @ticket.establishment_company
+      @ticket.catalogue_snapshot['establishment'] = if @ticket.new_record?
+                                                     JrcCustomers::EstablishmentMetadata.snapshot(@ticket.establishment_company)
+                                                   else
+                                                     establishment_snapshot
+                                                   end
+    end
     return unless service
 
     @ticket.catalogue_snapshot.merge!('service_revision' => JrcServiceDesk::ConfigurationResources.revision('services', service),
@@ -57,9 +65,9 @@ class JrcServiceDesk::TicketCatalogue
     raise Pundit::NotAuthorizedError unless @context.capability?(:tickets_assign)
 
     member = service.default_assignee_membership
-    user_context = JrcServiceDesk::OperationalContext.new(account: service.account, user: member.account_user.user,
-                                                          account_user: member.account_user)
-    raise Pundit::NotAuthorizedError unless user_context.unit_allowed?(@ticket.unit) && user_context.capability?(:tickets_view)
+    member.lock!
+    member.account_user.lock!
+    return if JrcServiceDesk::AssignmentEligibility.new(membership: member, ticket: @ticket).reason
 
     @ticket.assignee_membership = member
   end

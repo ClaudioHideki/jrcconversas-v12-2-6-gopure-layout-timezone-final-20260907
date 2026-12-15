@@ -11,39 +11,49 @@ class JrcCustomers::CompanyWriter
 
     # Serializes hierarchy changes and makes the audit part of the same commit.
     @account.with_lock do
-      company.reload if company.persisted?
-      if expected_revision && company.updated_at&.iso8601(6) != expected_revision
-        raise StaleRevision, 'This company changed since it was opened. Reload before saving.'
-      end
-
-      attributes = attributes.to_h.symbolize_keys
+      verify_revision!(company, expected_revision)
+      attributes = establishment_attributes(company, attributes)
       primary_address = attributes.delete(:primary_address)
-      created = company.new_record?
-      if @actor && company.has_attribute?(:updated_by_id)
-        attributes[:updated_by_id] = @actor.id
-        attributes[:created_by_id] = @actor.id if created && company.created_by_id.blank?
-      end
-
-      audited_keys = attributes.keys.map(&:to_s)
-      previous = company.attributes.slice(*audited_keys)
-      company.assign_attributes(attributes)
-      company.save!
-      assign_customer_code!(company)
-      save_primary_address!(company, primary_address) if primary_address
-
-      JrcCustomers::Audit.record!(
-        account: @account,
-        actor: @actor,
-        resource: company,
-        event_type: created ? 'customer_company_created' : 'customer_company_updated',
-        from_value: previous,
-        to_value: company.attributes.slice(*(audited_keys + ['customer_code']).uniq)
-      )
-      company
+      assign_actor!(company, attributes)
+      persist_company!(company, attributes, primary_address)
     end
   end
 
   private
+
+  def verify_revision!(company, expected_revision)
+    company.reload if company.persisted?
+    return unless expected_revision && company.updated_at&.iso8601(6) != expected_revision
+
+    raise StaleRevision, 'This company changed since it was opened. Reload before saving.'
+  end
+
+  def establishment_attributes(company, attributes)
+    JrcCustomers::EstablishmentMetadata.attributes(company, attributes).symbolize_keys
+  rescue ArgumentError, KeyError
+    company.errors.add(:base, :invalid)
+    raise ActiveRecord::RecordInvalid, company
+  end
+
+  def assign_actor!(company, attributes)
+    return unless @actor && company.has_attribute?(:updated_by_id)
+
+    attributes[:updated_by_id] = @actor.id
+    attributes[:created_by_id] = @actor.id if company.new_record? && company.created_by_id.blank?
+  end
+
+  def persist_company!(company, attributes, primary_address)
+    event_type = company.new_record? ? 'customer_company_created' : 'customer_company_updated'
+    audited_keys = attributes.keys.map(&:to_s)
+    previous = company.attributes.slice(*audited_keys)
+    company.assign_attributes(attributes)
+    company.save!
+    assign_customer_code!(company)
+    save_primary_address!(company, primary_address) if primary_address
+    JrcCustomers::Audit.record!(account: @account, actor: @actor, resource: company, event_type: event_type,
+                                from_value: previous, to_value: company.attributes.slice(*(audited_keys + ['customer_code']).uniq))
+    company
+  end
 
   def save_primary_address!(company, values)
     values = values.to_h.stringify_keys.slice('postal_code', 'street', 'number', 'complement', 'district', 'city', 'state', 'country')
@@ -74,6 +84,6 @@ class JrcCustomers::CompanyWriter
   def assign_customer_code!(company)
     return unless company.has_attribute?(:customer_code) && company.customer_code.blank?
 
-    company.update_column(:customer_code, format('EMP-%06d', company.id))
+    company.update!(customer_code: format('EMP-%06d', company.id))
   end
 end

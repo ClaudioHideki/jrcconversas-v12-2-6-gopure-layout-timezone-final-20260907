@@ -34,7 +34,7 @@ RSpec.describe JrcServiceDesk do
   %w[customer public_without_notification].each do |visibility|
     it "requires an explicit customer publication grant for #{visibility}" do
       expect { interaction(sd_ticket, { visibility: visibility }) }.to raise_error(Pundit::NotAuthorizedError)
-      expect(JrcServiceDesk::TicketNote.count).to eq(0)
+      expect(JrcServiceDesk::TicketNote.where(account: sd_account).count).to eq(0)
     end
   end
 
@@ -49,7 +49,7 @@ RSpec.describe JrcServiceDesk do
     expect(original.reload.visibility).to eq('internal')
     expect { original.update!(visibility: 'customer') }.to raise_error(ActiveRecord::ReadOnlyRecord)
     expect(row.ticket_events.last.event_type).to eq('interaction_republished')
-    expect(JrcServiceDesk::NotificationDelivery.count).to eq(0)
+    expect(JrcServiceDesk::NotificationDelivery.where(account: sd_account).count).to eq(0)
   end
 
   it 'rejects republication without reason without changing original or history' do
@@ -65,7 +65,7 @@ RSpec.describe JrcServiceDesk do
     %w[internal public_without_notification].each do |visibility|
       expect { interaction(sd_ticket, { visibility: visibility, notification_channels: ['email'] }) }.to raise_error(ArgumentError)
     end
-    expect(JrcServiceDesk::NotificationDelivery.count).to eq(0)
+    expect(JrcServiceDesk::NotificationDelivery.where(account: sd_account).count).to eq(0)
   end
 
   it 'filters technical notes and their events again after native team membership revocation' do
@@ -199,6 +199,8 @@ RSpec.describe JrcServiceDesk do
 
   it 'routes only enabled queues with eligible native operators and explicit capacity' do
     sd_membership.update!(availability: 'available', capacity: 3, skills: ['fiber'])
+    sd_account_user.update!(availability: :online, auto_assignment_enabled: true)
+    OnlineStatusTracker.update_presence(sd_account.id, 'User', sd_user.id)
     queue = create(:jrc_sd_queue, unit: sd_unit, distribution_mode: 'skill', required_skills: ['fiber'])
     row = JrcServiceDesk::CreateTicketWorkflowService.new(user_context: sd_context).call(
       unit_id: sd_unit.id, attributes: sd_create_attributes.merge(queue_id: queue.id), idempotency_key: 'auto-route'

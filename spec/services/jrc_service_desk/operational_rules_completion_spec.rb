@@ -38,7 +38,7 @@ RSpec.describe JrcServiceDesk::PublishOperationalRulesService do
     expect { version.save! }.to raise_error(ActiveRecord::ReadOnlyRecord)
     expect(version.reload.enabled).to be(true)
     expect { publish('routing', definition) }.to raise_error(JrcServiceDesk::IdempotencyConflict)
-    expect(JrcServiceDesk::OperationalRuleVersion.count).to eq(1)
+    expect(JrcServiceDesk::OperationalRuleVersion.where(account: sd_account).count).to eq(1)
   end
 
   it 'uses an explicit disabled latest version instead of falling back to an old enabled one' do
@@ -57,7 +57,7 @@ RSpec.describe JrcServiceDesk::PublishOperationalRulesService do
       queue = create(:jrc_sd_queue, unit: unit)
       expect { publish('routing', 'rules' => [row('queue_id' => queue.id)]) }.to raise_error(ActiveRecord::RecordNotFound)
     end
-    expect(JrcServiceDesk::OperationalRuleVersion.count).to eq(0)
+    expect(JrcServiceDesk::OperationalRuleVersion.where(account: sd_account).count).to eq(0)
   end
 
   it 'does not let an ordinary agent publish configuration or read the administrative scope' do
@@ -164,6 +164,6 @@ RSpec.describe JrcServiceDesk::PublishOperationalRulesService do
     conditions = sd_snapshot_attributes.deep_stringify_keys.except('captured_at')
     conditions['policy_conditions'] = { 'clock_budgets_seconds' => { 'first_response' => 60, 'resolution' => 600 } }
     expect { publish('sla_selection', 'rules' => [row('snapshot' => conditions)]) }.to raise_error(ArgumentError)
-    expect(JrcServiceDesk::OperationalRuleVersion.count).to eq(0)
+    expect(JrcServiceDesk::OperationalRuleVersion.where(account: sd_account).count).to eq(0)
   end
 end

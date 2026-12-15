@@ -21,7 +21,28 @@ class Api::V1::Widget::ServiceDeskController < Api::V1::Widget::BaseController
 
   def services
     rows = portal_scope.services.order(:name, :id).limit(100)
-    render json: { services: rows.map { |row| portal_presenter.service(row, contact: portal_scope.contact) } }
+    establishments = JrcServiceDesk::PortalEstablishments.new(identity: @contact_inbox, proof: portal_identity_proof)
+    render json: { services: rows.map do |row|
+      portal_presenter.service(row, contact: portal_scope.contact, stores_authorized: establishments.enabled?(row))
+    end }
+  end
+
+  def establishments
+    service = portal_scope.services.find(JrcServiceDesk::Input.id(params[:service_id]))
+    raise Pundit::NotAuthorizedError unless JrcServiceDesk::PortalRoutingConfiguration.read(service.unit)['stores_enabled'] == true
+
+    query = params.fetch(:q, '')
+    raise ArgumentError unless query.is_a?(String) && query.size <= 200
+
+    rows = JrcServiceDesk::PortalEstablishments.new(identity: @contact_inbox, proof: portal_identity_proof).scope
+    if query.present?
+      pattern = "%#{ActiveRecord::Base.sanitize_sql_like(query.strip)}%"
+      tax = JrcCustomers::TaxIdentifier.normalize(query)
+      tax_pattern = tax.present? ? "%#{ActiveRecord::Base.sanitize_sql_like(tax)}%" : nil
+      rows = rows.where("name ILIKE :q OR trade_name ILIKE :q OR tax_id ILIKE :tax OR " \
+                            "additional_attributes -> 'jrc_establishment' ->> 'store_code' ILIKE :q", q: pattern, tax: tax_pattern)
+    end
+    render json: { establishments: rows.order(:name, :id).limit(100).map { |company| JrcCustomers::EstablishmentMetadata.snapshot(company) } }
   end
 
   def knowledge
@@ -63,9 +84,12 @@ class Api::V1::Widget::ServiceDeskController < Api::V1::Widget::BaseController
   def attachment
     ticket = portal_ticket
     note = portal_scope.notes(ticket).find(JrcServiceDesk::Input.id(params[:note_id]))
-    file = note.files.find(JrcServiceDesk::Input.id(params[:attachment_id]))
+    identifier = JrcServiceDesk::Input.id(params[:attachment_id])
+    file = JrcServiceDesk::RecordWithdrawal.attachments(note).find { |attachment| attachment.id == identifier }
+    raise ActiveRecord::RecordNotFound unless file
     return render json: { code: 'attachment_scan_unavailable' }, status: :conflict unless file.blob.metadata['service_desk_scan_state'] == 'clean'
 
+    authorize_portal_attachment!(file)
     send_data file.download, filename: file.filename.to_s, type: 'application/octet-stream', disposition: 'attachment'
   end
 
@@ -73,10 +97,16 @@ class Api::V1::Widget::ServiceDeskController < Api::V1::Widget::BaseController
     file = customer_attachment_file(portal_ticket)
     return render json: { code: 'attachment_scan_unavailable' }, status: :conflict unless file.blob.metadata['service_desk_scan_state'] == 'clean'
 
+    authorize_portal_attachment!(file)
     send_data file.download, filename: file.filename.to_s, type: 'application/octet-stream', disposition: 'attachment'
   end
 
   private
+
+  def authorize_portal_attachment!(file)
+    access = JrcServiceDesk::ProtectedBlobAccess.new(blob: file.blob, user: nil, portal_scope: portal_scope)
+    raise ActiveRecord::RecordNotFound unless access.allowed?
+  end
 
   def notes_payload(ticket)
     portal_scope.notes(ticket).order(:id).map { |row| portal_presenter.note(row) }

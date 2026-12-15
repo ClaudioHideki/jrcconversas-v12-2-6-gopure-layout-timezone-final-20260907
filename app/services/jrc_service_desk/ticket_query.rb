@@ -19,7 +19,10 @@ class JrcServiceDesk::TicketQuery
   end
 
   def collection
-    { items: relation.order(SORTS.fetch(parameters['sort'] || 'updated_at_desc')).offset(parameters.offset).limit(parameters.per_page),
+    items = relation.order(SORTS.fetch(parameters['sort'] || 'updated_at_desc')).offset(parameters.offset).limit(parameters.per_page)
+                    .preload(:account, :unit, :requester, :team, :service, :status, :priority, :category, :ticket_type, :subcategory,
+                             :queue, :labels, assignee_membership: { account_user: :user })
+    { items: items,
       meta: { total: relation.count, page: parameters.page, per_page: parameters.per_page } }
   end
 
@@ -37,6 +40,21 @@ class JrcServiceDesk::TicketQuery
       units = units.where(id: parameters['unit_id'])
     end
     @relation = relation.where(unit_id: units.select(:id))
+    apply_customer_company!
+    apply_customer_segment!
+    if parameters['team_id']
+      team = Team.where(account_id: context.account.id).find(parameters['team_id'])
+      Pundit.authorize(context.to_h, team, :show?)
+      @relation = relation.where(team_id: team.id)
+    end
+    %w[created_from created_to].each do |key|
+      next unless parameters[key]
+
+      date = Date.iso8601(parameters[key])
+      date = date.next_day if key == 'created_to'
+      boundary = Time.zone.local(date.year, date.month, date.day)
+      @relation = relation.where("jrc_service_desk_tickets.created_at #{key == 'created_from' ? '>=' : '<'} ?", boundary)
+    end
     CATALOGS.each do |key, model|
       next unless parameters[key]
       model.where(account_id: context.account.id, unit_id: units.select(:id)).find(parameters[key])
@@ -53,7 +71,8 @@ class JrcServiceDesk::TicketQuery
     end
     @relation = relation.where(assignee_membership_id: nil) if parameters['assignment'] == 'unassigned'
     if parameters['phase']
-      phases = parameters['phase'] == 'active' ? %w[open waiting] : [parameters['phase']]
+      phases = { 'active' => %w[open waiting], 'finished' => %w[resolved closed],
+                 'archived' => %w[resolved closed cancelled] }.fetch(parameters['phase'], [parameters['phase']])
       @relation = relation.joins(:status).where(jrc_service_desk_ticket_statuses: { phase: phases })
     end
     @relation = relation.where(origin_channel: parameters['source']) if parameters['source']
@@ -65,5 +84,28 @@ class JrcServiceDesk::TicketQuery
     number = JrcServiceDesk::TicketSearch.identifier(q)
     match = match.or(relation.where(id: number)) if number
     @relation = match
+  end
+
+  def apply_customer_company!
+    return unless parameters['customer_company_id']
+    raise Pundit::NotAuthorizedError unless context.capability?(:customers_view)
+
+    raise Pundit::NotAuthorizedError unless JrcCustomers::DirectoryPolicy.new(context.to_h, :directory).access?
+
+    company_id = parameters['customer_company_id']
+    JrcCustomers::Company.where(account_id: context.account.id).find(company_id)
+    visible = JrcServiceDesk::TicketPolicy::Scope.new(context.to_h, JrcServiceDesk::Ticket).resolve_for('customers_view')
+    @relation = relation.where(id: visible.select(:id), company_id: company_id)
+  end
+
+  def apply_customer_segment!
+    return unless parameters['customer_segment_id']
+    raise Pundit::NotAuthorizedError unless context.capability?(:customers_view)
+
+    customers = JrcServiceDesk::TicketPolicy::Scope.new(context.to_h, JrcServiceDesk::Ticket).resolve_for('customers_view')
+    visible = relation.where(id: customers.select(:id))
+    filter = JrcCustomers::ModuleSegmentFilter.new(account: context.account, actor: context.user, module_key: 'service_desk',
+                                                   segment_id: parameters['customer_segment_id'])
+    @relation = filter.call(visible, company_column: :company_id, contact_column: :requester_id)
   end
 end

@@ -35,7 +35,7 @@ RSpec.describe 'Relationship reviewed preview and manual attendance endpoints', 
   it 'revalidates portfolio access before exposing options or previewing a foreign customer' do
     foreign_contact = create(:contact, account: sd_foreign_account)
     foreign = JrcRelationship::Assignment.create!(account: sd_foreign_account, contact: foreign_contact)
-    get "#{url}/playbook_options", params: { assignment_id: foreign.id }, headers: headers, as: :json
+    get "#{url}/playbook_options", params: { assignment_id: foreign.id }, headers: headers.dup, as: :json
     expect(response).to have_http_status(:not_found)
     post "#{url}/playbook_preview", params: { assignment_id: foreign.id, source_key: 'foreign-preview', playbook: book }, headers: headers, as: :json
     expect(response).to have_http_status(:not_found)

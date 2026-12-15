@@ -76,3 +76,6 @@ A implementação, testes locais e limitações estão registrados em [docs/qa/g
 
 
 - [x] **PROPOSTAS-LAYOUT-20261211:** Remover interface de gratuidade comercial, recolher detalhes comerciais e de faturamento e compactar produtos. Validação local registrada em [QA](docs/qa/gopure-propostas-layout-produtos-20261211.md); sem publicação ou deploy.
+
+
+- [x] **SERVICEDESK-LAB2-20261215:** Integração do Service Desk da main Lab2 concluída e validada funcionalmente no ambiente local, com portal, arquivos protegidos, pesquisas, permissões e correção de deadlock. Campanhas/propostas preservadas. Lint corrigido; envio desta branch, CI e imagem autorizados em 2026-12-15, ainda em execução. Sem deploy. [QA](docs/qa/gopure-service-desk-lab2-20261215.md).

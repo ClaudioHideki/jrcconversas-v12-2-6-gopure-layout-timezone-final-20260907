@@ -129,13 +129,14 @@ describe('Service Desk presentation preserves operational authority', () => {
     expect(mocks.apply).not.toHaveBeenCalled();
   });
 
-  it('displays measured SLA values without deriving invented success percentages', () => {
+  it('displays measured SLA averages in minutes while keeping the original counts', () => {
     const sla = {
       observed_cycles: 8,
       running_breached: 2,
       completed_met: 3,
       completed_breached: 1,
       first_response_average_seconds: null,
+      attendance_average_seconds: 300,
       resolution_average_seconds: 100.25,
     };
     const wrapper = mount(SupervisorPanel, {
@@ -148,7 +149,13 @@ describe('Service Desk presentation preserves operational authority', () => {
       .findAllComponents(MetricRing);
     expect(bars.map(bar => bar.props('value'))).toEqual([2, 3, 1]);
     expect(bars.every(bar => bar.props('maximum') === 8)).toBe(true);
-    expect(wrapper.text()).toContain('100.25');
+    const [firstResponse, attendance, resolution] = wrapper
+      .findAll('dl dd')
+      .slice(-3);
+    expect(firstResponse.text()).toBe('—');
+    expect(attendance.text()).toBe('5');
+    expect(resolution.text()).toBe('1,67');
+    expect(wrapper.text()).toContain('minutos úteis');
     expect(wrapper.text()).toContain('—');
     expect(wrapper.text()).not.toContain('%');
   });
@@ -168,35 +175,39 @@ describe('Service Desk presentation preserves operational authority', () => {
     );
   });
 
-  it('prevents Escape from discarding the existing form while a write is pending', async () => {
-    const busy = ref(true);
-    const cancel = vi.fn();
-    const show = vi
-      .spyOn(HTMLDialogElement.prototype, 'showModal')
-      .mockImplementation(() => {});
-    const wrapper = mount(TicketDialogView, {
-      global: {
-        stubs: {
-          TicketFormView: {
-            setup(_, { expose }) {
-              expose({ busy, cancel });
-              return {};
+  it.each(['new', 'edit'])(
+    'prevents Escape from discarding the %s form while a write is pending',
+    async screen => {
+      const busy = ref(true);
+      const cancel = vi.fn();
+      const show = vi
+        .spyOn(HTMLDialogElement.prototype, 'showModal')
+        .mockImplementation(() => {});
+      const wrapper = mount(TicketDialogView, {
+        props: { screen },
+        global: {
+          stubs: {
+            TicketFormView: {
+              setup(_, { expose }) {
+                expose({ busy, cancel });
+                return {};
+              },
+              template: '<section />',
             },
-            template: '<section />',
           },
         },
-      },
-    });
-    wrappers.push(wrapper);
-    expect(show).toHaveBeenCalledOnce();
-    await wrapper.get('dialog').trigger('cancel');
-    expect(cancel).not.toHaveBeenCalled();
-    busy.value = false;
-    await wrapper.get('dialog').trigger('cancel');
-    expect(cancel).toHaveBeenCalledOnce();
-  });
+      });
+      wrappers.push(wrapper);
+      expect(show).toHaveBeenCalledOnce();
+      await wrapper.get('dialog').trigger('cancel');
+      expect(cancel).not.toHaveBeenCalled();
+      busy.value = false;
+      await wrapper.get('dialog').trigger('cancel');
+      expect(cancel).toHaveBeenCalledOnce();
+    }
+  );
 
-  it('keeps edit on its existing route without opening a creation dialog', () => {
+  it('opens the existing edit form in a dialog while preserving its edit mode', () => {
     const show = vi
       .spyOn(HTMLDialogElement.prototype, 'showModal')
       .mockImplementation(() => {});
@@ -205,8 +216,8 @@ describe('Service Desk presentation preserves operational authority', () => {
       global: { stubs: { TicketFormView: true } },
     });
     wrappers.push(wrapper);
-    expect(wrapper.find('dialog').exists()).toBe(false);
-    expect(show).not.toHaveBeenCalled();
+    expect(wrapper.find('dialog').exists()).toBe(true);
+    expect(show).toHaveBeenCalledOnce();
     expect(
       wrapper.findComponent({ name: 'TicketFormView' }).props('screen')
     ).toBe('edit');

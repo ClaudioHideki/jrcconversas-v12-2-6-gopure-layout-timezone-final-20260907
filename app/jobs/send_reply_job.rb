@@ -17,10 +17,11 @@ class SendReplyJob < ApplicationJob
 
   def perform(message_id)
     message = Message.find(message_id)
-    if message.content_attributes.to_h['service_desk_delivery_id']
-      JrcServiceDesk::NotificationExecution.new(message).perform { deliver(message) }
-    elsif JrcRelationship::SurveyMessageExecution.applies?(message)
-      JrcRelationship::SurveyMessageExecution.new(message).perform { deliver(message) }
+    execution = guarded_execution(message)
+    if execution
+      return if message.inbox.channel_type == 'Channel::Api'
+
+      execution.perform { deliver(message) }
     elsif message.content_attributes.to_h['jrc_flow_run_id']
       JrcFlows::Delivery.new(message).perform { deliver(message) }
     elsif message.content_attributes.to_h['nico_delegation']
@@ -32,6 +33,11 @@ class SendReplyJob < ApplicationJob
 
   def deliver(message)
     return if message.additional_attributes.to_h['jrc_campaign_evolution'] == true
+    return if message.inbox.api? && message.content_attributes.to_h['service_desk_reply_identity_id']
+
+    scan_ticket_reply_attachments(message)
+    JrcServiceDesk::OutboundAttachments.authorize_message!(message)
+    JrcServiceDesk::ReplyIdentityDelivery.authorize!(message)
 
     channel_name = message.conversation.inbox.channel.class.to_s
 
@@ -41,15 +47,45 @@ class SendReplyJob < ApplicationJob
     return unless service_class
 
     service_class.new(message: message).perform
+  rescue Pundit::NotAuthorizedError => e
+    message.update!(status: :failed, external_error: e.message)
   end
 
   private
 
+  def guarded_execution(message)
+    return JrcServiceDesk::NotificationExecution.new(message) if message.content_attributes.to_h['service_desk_delivery_id']
+
+    JrcRelationship::SurveyMessageExecution.new(message) if JrcRelationship::SurveyMessageExecution.applies?(message)
+  end
+
+  def scan_ticket_reply_attachments(message)
+    return unless message.outgoing? && !message.private?
+    return unless %w[Channel::Email Channel::Whatsapp].include?(message.inbox.channel_type)
+
+    # The low-priority scan may still be queued when the native reply is ready to send.
+    message.attachments.select(&:service_desk_protected?).each do |attachment|
+      JrcServiceDesk::MessageAttachmentScanJob.perform_now(attachment.id)
+      attachment.file.blob.reload
+    end
+  end
+
   def deliver_nico(message)
     turn = JrcNico::Turn.find_by(id: message.content_attributes['nico_turn_id'], outgoing_message_id: message.id)
-    claimed = message.conversation.with_lock do
+    return unless claim_nico_delivery(message, turn)
+
+    deliver_claimed_nico(message, turn)
+  rescue StandardError
+    turn&.update!(status: 'unknown')
+    JrcNico::DelegationService.stop(message.conversation, reason: 'delivery_unknown', status: 'needs_human')
+  end
+
+  def claim_nico_delivery(message, turn)
+    message.conversation.with_lock do
       unless JrcNico::DelegationService.delivery_allowed?(message)
-        message.update!(status: :failed, content_attributes: message.content_attributes.merge('external_error' => 'NICO: atendimento retomado ou autorização expirada.'))
+        message.update!(status: :failed, content_attributes: message.content_attributes.merge(
+          'external_error' => 'NICO: atendimento retomado ou autorização expirada.'
+        ))
         turn&.update!(status: 'cancelled')
         next false
       end
@@ -58,8 +94,9 @@ class SendReplyJob < ApplicationJob
       turn.update!(status: 'dispatching')
       true
     end
-    return unless claimed
+  end
 
+  def deliver_claimed_nico(message, turn)
     # Commit dispatching before channel I/O: an uncertain delivery must not be sent twice on job retry.
     message.conversation.with_lock do
       unless JrcNico::DelegationService.delivery_allowed?(message)
@@ -69,13 +106,8 @@ class SendReplyJob < ApplicationJob
       end
       deliver(message)
       turn.update!(status: message.reload.failed? ? 'failed' : 'channel_processed')
-      if message.failed?
-        JrcNico::DelegationService.stop(message.conversation, reason: 'delivery_failed', status: 'needs_human')
-      end
+      JrcNico::DelegationService.stop(message.conversation, reason: 'delivery_failed', status: 'needs_human') if message.failed?
     end
-  rescue StandardError
-    turn&.update!(status: 'unknown')
-    JrcNico::DelegationService.stop(message.conversation, reason: 'delivery_unknown', status: 'needs_human')
   end
 
   def send_on_facebook_page(message)
