@@ -65,3 +65,5 @@ A integração cobre a main Lab2 fixada acima; branches Lab2 ainda separadas, in
 - Envio NICO após refatoração: 3 exemplos aprovados em banco independente.
 - Ações de pesquisa foram isoladas em concern, com as mesmas rotas e verificações; o cadastro mantém endereço completo e auditoria.
 - Publicação pelo workflow habitual `build-ghcr.yml`, com `publish=true`, somente depois da CI complementar. Tag exclusiva com SHA; nenhuma alteração em latest, Compose, main ou deploy.
+
+A CI usa bancos separados para serviços com fixtures persistidas, requisições transacionais, concorrência HTTP e NICO. Isso mantém o mesmo isolamento usado nas rodadas locais e impede que uma suíte interfira nas contagens de outra.

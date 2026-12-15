@@ -107,20 +107,30 @@ jobs:
           app/jobs/send_reply_job.rb
       - name: Aplicar migrations em banco sintetico
         run: bundle exec rails db:migrate
-      - name: Backend completo do modulo e dependencias compartilhadas
+      - name: Servicos, modelos e politicas do modulo
         run: >-
           bundle exec ruby scripts/nico-specs.rb
           spec/models/jrc_service_desk spec/policies/jrc_service_desk
-          spec/services/jrc_service_desk spec/jobs/jrc_service_desk spec/serializers/jrc_service_desk
-          spec/requests/api/v1/accounts/jrc_service_desk
-          spec/requests/api/v1/widget/service_desk* spec/requests/requester_portal
+          spec/services/jrc_service_desk spec/serializers/jrc_service_desk
           spec/services/jrc_relationship/survey* spec/services/jrc_relationship/automatic_service_desk_surveys*
-          spec/requests/api/v1/accounts/relationship spec/models/jrc_relationship spec/jobs/jrc_relationship
+          spec/models/jrc_relationship
+          --exclude-pattern '**/{closure_revision_concurrency_spec,integrated_assignment_concurrency_spec}.rb'
+      - name: Banco separado das requisicoes e adaptadores
+        env:
+          POSTGRES_DATABASE: jrc_rel_sd_r2_concurrency_test
+        run: bundle exec rails db:create db:schema:load
+      - name: Requisicoes, jobs e dependencias compartilhadas
+        env:
+          POSTGRES_DATABASE: jrc_rel_sd_r2_concurrency_test
+        run: >-
+          bundle exec ruby scripts/nico-specs.rb
+          spec/jobs/jrc_service_desk spec/requests/api/v1/accounts/jrc_service_desk
+          spec/requests/api/v1/widget/service_desk* spec/requests/requester_portal
+          spec/requests/api/v1/accounts/relationship spec/jobs/jrc_relationship
           spec/services/jrc_customers spec/models/jrc_customers
           spec/jobs/send_reply_job_spec.rb
           spec/enterprise/models/custom_role_spec.rb
           spec/enterprise/controllers/api/v1/accounts/custom_roles_controller_spec.rb
-          --exclude-pattern '**/{closure_revision_concurrency_spec,integrated_assignment_concurrency_spec}.rb'
       - name: Carregamento Rails
         run: bundle exec rails zeitwerk:check
 
