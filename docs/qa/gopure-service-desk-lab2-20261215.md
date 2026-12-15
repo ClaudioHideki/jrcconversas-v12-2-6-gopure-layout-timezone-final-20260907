@@ -69,3 +69,5 @@ A integração cobre a main Lab2 fixada acima; branches Lab2 ainda separadas, in
 A CI usa bancos separados para serviços com fixtures persistidas, requisições transacionais, concorrência HTTP e NICO. Isso mantém o mesmo isolamento usado nas rodadas locais e impede que uma suíte interfira nas contagens de outra.
 
 Na primeira CI remota, 1.273 de 1.274 testes frontend passaram; a verificação de paridade identificou os dois eventos de destinatário sem rótulos pt_BR. Os rótulos foram completados para manter o histórico em português, conforme a interface GoPure; nenhuma expectativa foi removida. Nova CI exigida antes da publicação.
+
+A segunda CI aprovou frontend, compilação, concorrência, NICO, lint Ruby e migrations. O backend interrompeu no carregamento de um caminho de testes inexistente no checkout GoPure; a lista da CI foi corrigida e todos os caminhos/globs foram conferidos antes da próxima execução.

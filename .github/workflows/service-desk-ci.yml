@@ -113,7 +113,6 @@ jobs:
           spec/models/jrc_service_desk spec/policies/jrc_service_desk
           spec/services/jrc_service_desk spec/serializers/jrc_service_desk
           spec/services/jrc_relationship/survey* spec/services/jrc_relationship/automatic_service_desk_surveys*
-          spec/models/jrc_relationship
           --exclude-pattern '**/{closure_revision_concurrency_spec,integrated_assignment_concurrency_spec}.rb'
       - name: Banco separado das requisicoes e adaptadores
         env:
@@ -126,7 +125,7 @@ jobs:
           bundle exec ruby scripts/nico-specs.rb
           spec/jobs/jrc_service_desk spec/requests/api/v1/accounts/jrc_service_desk
           spec/requests/api/v1/widget/service_desk* spec/requests/requester_portal
-          spec/requests/api/v1/accounts/relationship spec/jobs/jrc_relationship
+          spec/requests/api/v1/accounts/relationship
           spec/services/jrc_customers spec/models/jrc_customers
           spec/jobs/send_reply_job_spec.rb
           spec/enterprise/models/custom_role_spec.rb
