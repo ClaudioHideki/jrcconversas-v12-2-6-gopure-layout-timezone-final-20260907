@@ -71,3 +71,7 @@ A CI usa bancos separados para serviços com fixtures persistidas, requisições
 Na primeira CI remota, 1.273 de 1.274 testes frontend passaram; a verificação de paridade identificou os dois eventos de destinatário sem rótulos pt_BR. Os rótulos foram completados para manter o histórico em português, conforme a interface GoPure; nenhuma expectativa foi removida. Nova CI exigida antes da publicação.
 
 A segunda CI aprovou frontend, compilação, concorrência, NICO, lint Ruby e migrations. O backend interrompeu no carregamento de um caminho de testes inexistente no checkout GoPure; a lista da CI foi corrigida e todos os caminhos/globs foram conferidos antes da próxima execução.
+
+A terceira CI aprovou 664 de 665 exemplos de serviços/modelos/políticas. Uma expectativa herdada contava decisões de pesquisa de todas as contas, incluindo fixtures persistidas da concorrência. A contagem foi delimitada à conta do cenário, preservando as verificações de automação desativada e ausência de novos envios.
+
+As requisições e o carregamento Rails usam condições independentes da suíte de serviços após a migration sintética bem-sucedida, para coletar todos os resultados em uma rodada. Uma falha continua reprovando o job; nenhum continue-on-error foi introduzido.

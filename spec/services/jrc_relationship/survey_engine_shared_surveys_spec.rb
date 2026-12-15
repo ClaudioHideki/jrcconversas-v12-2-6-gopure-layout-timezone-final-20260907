@@ -34,7 +34,7 @@ RSpec.describe JrcRelationship::SurveyEngine do
       expect(decision.state).to eq('skipped')
       expect(decision.reason).to eq('automation_disabled')
     end.not_to change(JrcRelationship::Survey, :count)
-    expect(JrcRelationship::SurveyDispatchDecision.count).to eq(1)
+    expect(JrcRelationship::SurveyDispatchDecision.where(account: sd_account).count).to eq(1)
   end
 
   it 'deduplicates an actual closure and publishes a public link without sending a message' do

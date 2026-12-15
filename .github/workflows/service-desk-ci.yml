@@ -106,6 +106,7 @@ jobs:
           app/services/jrc_service_desk/portal_creation_service.rb
           app/jobs/send_reply_job.rb
       - name: Aplicar migrations em banco sintetico
+        id: migrations
         run: bundle exec rails db:migrate
       - name: Servicos, modelos e politicas do modulo
         run: >-
@@ -115,10 +116,13 @@ jobs:
           spec/services/jrc_relationship/survey* spec/services/jrc_relationship/automatic_service_desk_surveys*
           --exclude-pattern '**/{closure_revision_concurrency_spec,integrated_assignment_concurrency_spec}.rb'
       - name: Banco separado das requisicoes e adaptadores
+        id: request_schema
+        if: ${{ !cancelled() && steps.migrations.outcome == 'success' }}
         env:
           POSTGRES_DATABASE: jrc_rel_sd_r2_concurrency_test
         run: bundle exec rails db:create db:schema:load
       - name: Requisicoes, jobs e dependencias compartilhadas
+        if: ${{ !cancelled() && steps.request_schema.outcome == 'success' }}
         env:
           POSTGRES_DATABASE: jrc_rel_sd_r2_concurrency_test
         run: >-
@@ -131,6 +135,7 @@ jobs:
           spec/enterprise/models/custom_role_spec.rb
           spec/enterprise/controllers/api/v1/accounts/custom_roles_controller_spec.rb
       - name: Carregamento Rails
+        if: ${{ !cancelled() && steps.migrations.outcome == 'success' }}
         run: bundle exec rails zeitwerk:check
 
   independent-concurrency:
