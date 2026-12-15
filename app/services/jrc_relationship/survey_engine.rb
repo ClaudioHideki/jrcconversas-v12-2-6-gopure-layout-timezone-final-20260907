@@ -32,14 +32,20 @@ class JrcRelationship::SurveyEngine
     raise ArgumentError, 'Unsupported survey event' unless %w[closure first_agent_response manual].include?(event)
     return if event == 'closure' && source.is_a?(JrcServiceDesk::Ticket) && JrcRelationship::AutomaticServiceDeskSurvey.rule_for(source)
 
+    candidate = event_rule(source: source, cycle_key: cycle_key, event: event, rule_id: rule_id)
+    new(source: source, cycle_key: cycle_key, member: candidate&.execution_member, event: event, rule_id: rule_id).call
+  end
+
+  # The same read-only selection is used by the native compatibility bridge.
+  # Selection itself never enrolls a survey or queues a delivery.
+  def self.event_rule(source:, cycle_key:, event:, rule_id: nil)
     rules = JrcRelationship::SurveyRule.where(account_id: source.account_id).includes(:execution_member, :definition)
     rules = rules.where(id: rule_id) if rule_id
-    candidate = rules.filter_map do |rule|
+    rules.filter_map do |rule|
       next unless closure_candidate?(rule, source) && JrcRelationship::SurveyModelRuntime.matches?(rule, source, event)
       preview = new(source: source, cycle_key: cycle_key, member: rule.execution_member, event: event, rule_id: rule_id).preview
       preview[:rule]
     end.max_by { |rule| [rule.specificity, rule.priority, rule.version, rule.id] }
-    new(source: source, cycle_key: cycle_key, member: candidate&.execution_member, event: event, rule_id: rule_id).call
   end
 
   def self.evaluate_service_desk_closure(event)

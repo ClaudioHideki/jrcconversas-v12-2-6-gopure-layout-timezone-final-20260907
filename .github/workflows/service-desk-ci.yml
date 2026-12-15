@@ -132,6 +132,9 @@ jobs:
           spec/requests/api/v1/accounts/relationship
           spec/services/jrc_customers spec/models/jrc_customers
           spec/jobs/send_reply_job_spec.rb
+          spec/requests/jrc_nico_helpdesk_rules_native_spec.rb
+          spec/services/jrc_nico/helpdesk/kpis_spec.rb
+          spec/services/jrc_nico/helpdesk/r5_evidence_access_spec.rb
           spec/enterprise/models/custom_role_spec.rb
           spec/enterprise/controllers/api/v1/accounts/custom_roles_controller_spec.rb
       - name: Carregamento Rails

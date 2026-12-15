@@ -27,3 +27,9 @@ Sem autorização nesta solicitação para deploy, execução de migrations em p
 ## Complemento de liberação — 2026-12-15
 
 O usuário autorizou corrigir o lint, enviar a branch isolada, executar a CI completa e publicar uma nova imagem GoPure se tudo passar, sem deploy. Um workflow complementar valida o Service Desk, portal, anexos, migrations e concorrência; o workflow habitual de build/publicação é preservado. A publicação usa tag nova ligada ao commit, sem alterar latest, main ou Docker Compose.
+
+## Compatibilidade das pesquisas com o NICO nativo
+
+A CI habitual GoPure encontrou cinco regressões na leitura das pesquisas R15/NPS pelo NICO: o encerramento importado adiava a decisão que o NICO nativo já consumia. A seleção de política foi extraída sem efeitos de envio. Quando a política selecionada é nativa/legada, sua decisão idempotente fica disponível antes da captura NICO, preservando o contrato GoPure. Modelos gerenciados e pesquisas automáticas mantêm fila e recuperação durável.
+
+Se um modelo de encerramento gerenciado também está publicado para o escopo, a resolução não cria antecipadamente uma pesquisa legada; a seleção ocorre no encerramento real. O mesmo motor, contexto de execução, ciclo e autorização continuam valendo. Uma regressão de coexistência cobre a ausência de duplicação e a definição efetivamente selecionada. As campanhas e propostas permanecem sem alterações.

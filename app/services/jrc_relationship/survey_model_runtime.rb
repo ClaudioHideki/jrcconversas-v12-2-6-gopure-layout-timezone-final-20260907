@@ -8,23 +8,30 @@ class JrcRelationship::SurveyModelRuntime
     rule.effective_settings['service_desk_model']
   end
 
-  def self.matches?(rule, source, event)
+  def self.matches?(rule, source, event, phase: nil)
     config = configuration(rule)
     return event == 'closure' unless config
     return false unless source.is_a?(JrcServiceDesk::Ticket) && config['unit_id'].to_s == source.unit_id.to_s
 
     settings = config.fetch('rules')
-    trigger = settings['event']
-    matches = case trigger
-              when 'closed' then event == 'closure' && source.status.phase == 'closed'
-              when 'first_agent_response' then event == 'first_agent_response'
-              when 'manual' then event == 'manual'
-              else false
-              end
-    matches && %w[ticket_type_id queue_id priority_id].all? do |key|
+    trigger_matches?(settings['event'], source, event, phase) && filters_match?(settings, source)
+  end
+
+  def self.trigger_matches?(trigger, source, event, phase)
+    case trigger
+    when 'closed' then event == 'closure' && (phase || source.status.phase) == 'closed'
+    when 'first_agent_response' then event == 'first_agent_response'
+    when 'manual' then event == 'manual'
+    else false
+    end
+  end
+
+  def self.filters_match?(settings, source)
+    %w[ticket_type_id queue_id priority_id].all? do |key|
       settings[key].blank? || settings[key].to_s == source.public_send(key).to_s
     end
   end
+  private_class_method :trigger_matches?, :filters_match?
 
   def self.channel(rule, origin)
     config = configuration(rule)

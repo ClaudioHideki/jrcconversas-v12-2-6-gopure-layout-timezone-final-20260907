@@ -75,3 +75,11 @@ A segunda CI aprovou frontend, compilação, concorrência, NICO, lint Ruby e mi
 A terceira CI aprovou 664 de 665 exemplos de serviços/modelos/políticas. Uma expectativa herdada contava decisões de pesquisa de todas as contas, incluindo fixtures persistidas da concorrência. A contagem foi delimitada à conta do cenário, preservando as verificações de automação desativada e ausência de novos envios.
 
 As requisições e o carregamento Rails usam condições independentes da suíte de serviços após a migration sintética bem-sucedida, para coletar todos os resultados em uma rodada. Uma falha continua reprovando o job; nenhum continue-on-error foi introduzido.
+
+## Integração NICO verificada pela CI habitual
+
+A CI completa do Service Desk `49640286873` passou: 665 exemplos de serviços/modelos/políticas, 872 de requisições/adaptadores, frontend completo, compilação, migrations, concorrência e NICO. O workflow habitual `49643545214` foi então disparado com publicação autorizada, mas bloqueou a imagem após 1.785 exemplos de backend, com cinco falhas na evidência de pesquisas NICO. A imagem não chegou a ser construída/publicada.
+
+A ponte de políticas nativas foi corrigida conforme o complemento da ADR 0018. Os novos modelos continuam assíncronos, inclusive com uma política legada coexistindo no mesmo escopo. Os três arquivos de regressão NICO afetados foram incluídos também na CI complementar para antecipar essa checagem. A próxima revisão exige nova aprovação das duas CIs antes da publicação.
+
+Revalidação local da ponte NICO: 72 exemplos aprovados, sem pendências, incluindo os cinco cenários que reprovaram a CI habitual, os modelos gerenciados e as pesquisas automáticas. Após a extração final dos predicados de estilo, o cenário de coexistência foi novamente aprovado. Nenhuma ocorrência de lint nas linhas alteradas; as ocorrências preexistentes do módulo importado permanecem fora dessa correção.

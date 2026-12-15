@@ -169,15 +169,37 @@ class JrcServiceDesk::LifecycleTransitionService < JrcServiceDesk::BaseService
   def dispatch_survey(result)
     ticket = result.ticket
     return if JrcRelationship::AutomaticServiceDeskSurvey.rule_for(ticket)
+    return if result.action == 'resolve' && managed_closure_policy?(ticket)
 
     reopening = ticket.lifecycle_transitions.where(action: 'reopen').order(:id).last
-    JrcRelationship::SurveyClosureJob.perform_later(
-      ticket.class.name, ticket.id, "service-desk:ticket:#{ticket.id}:cycle:#{reopening&.id || 'initial'}"
-    )
+    cycle_key = "service-desk:ticket:#{ticket.id}:cycle:#{reopening&.id || 'initial'}"
+    return if dispatch_native_survey(ticket, cycle_key)
+
+    JrcRelationship::SurveyClosureJob.perform_later(ticket.class.name, ticket.id, cycle_key)
   rescue StandardError => error
     # Closing the ticket must not turn into a failed request after the transition
     # committed merely because the asynchronous survey queue is unavailable.
     Rails.logger.error("survey_closure_enqueue_failed ticket=#{ticket.id} class=#{error.class.name}")
+  end
+
+  def managed_closure_policy?(ticket)
+    JrcRelationship::SurveyRule.where(account_id: ticket.account_id, active: true).includes(:definition).any? do |rule|
+      # This is planning only: actual enrollment always checks the real phase.
+      rule.definition.status == 'active' && JrcRelationship::SurveyModelRuntime.configuration(rule) &&
+        JrcRelationship::SurveyModelRuntime.matches?(rule, ticket, 'closure', phase: 'closed')
+    end
+  end
+
+  def dispatch_native_survey(ticket, cycle_key)
+    ticket.account.with_lock do
+      rule = JrcRelationship::SurveyEngine.event_rule(source: ticket, cycle_key: cycle_key, event: 'closure')
+      next false unless rule && rule.settings['service_desk_model'].blank?
+
+      # GoPure's native NICO R15 consumes the existing decision during closure.
+      # Managed Service Desk models retain their durable asynchronous workflow.
+      JrcRelationship::SurveyEngine.evaluate_event(source: ticket, cycle_key: cycle_key, event: 'closure')
+      true
+    end
   end
 
   def normalize(data)

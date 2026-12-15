@@ -310,6 +310,26 @@ RSpec.describe 'Survey models native persistence, security and ticket events', t
     expect(survey.reload.status).to eq('available')
   end
 
+  it 'keeps the selected managed model asynchronous when a native legacy survey policy also exists' do
+    row = model
+    legacy = JrcRelationship::SurveyDefinition.create!(
+      account: sd_account, name: 'Synthetic native compatibility', code: 'native_compatibility',
+      kind: 'nps', status: 'active', questions: row.definition.questions
+    )
+    JrcRelationship::SurveyRule.create!(
+      account: sd_account, name: 'Synthetic native closure', definition: legacy, execution_member: sd_account_user,
+      active: true, matchers: { 'source_type' => ticket.class.name }, settings: { 'channel' => 'public_link' }
+    )
+    lc_publish
+    expect do
+      lc_execute(ticket, 'resolve')
+      lc_execute(ticket, 'close')
+    end.not_to change(JrcRelationship::Survey, :count)
+    expect(enqueued_jobs.any? { |job| job[:job] == JrcRelationship::SurveyClosureJob }).to be(true)
+    JrcRelationship::SurveyEventRecovery.new(sd_account).call
+    expect(JrcRelationship::Survey.where(account: sd_account).sole.definition_id).to eq(row.definition_id)
+  end
+
   it 'recovers a due scheduled survey without retrying an uncertain provider result' do
     survey = enrollment
     clear_enqueued_jobs
