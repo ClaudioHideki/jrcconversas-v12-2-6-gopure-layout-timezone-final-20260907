@@ -2,7 +2,7 @@ name: GoPure - Service Desk CI
 
 on:
   push:
-    branches: [codex/gopure-service-desk-lab2-20261215]
+    branches: [codex/gopure-service-desk-lab2-20261215, codex/gopure-service-desk-technical-access-20261216]
   workflow_dispatch:
 
 permissions:
@@ -105,6 +105,8 @@ jobs:
           app/controllers/concerns/jrc_relationship/survey_record_actions.rb
           app/services/jrc_service_desk/portal_creation_service.rb
           app/jobs/send_reply_job.rb
+          app/services/jrc_service_desk/structure_authority.rb
+          app/services/jrc_service_desk/technical_membership_service.rb
       - name: Aplicar migrations em banco sintetico
         id: migrations
         run: bundle exec rails db:migrate

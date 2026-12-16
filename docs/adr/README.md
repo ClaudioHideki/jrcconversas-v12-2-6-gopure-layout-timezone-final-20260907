@@ -44,3 +44,5 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 
 
 - [0018 — Integração seletiva do Service Desk Lab2](0018-integrar-service-desk-lab2.md) — implementação e validação funcional local concluídas; sem liberação remota.
+
+- [0019 — Concessão explícita para contas técnicas no Service Desk](0019-service-desk-acesso-tecnico-explicito.md).

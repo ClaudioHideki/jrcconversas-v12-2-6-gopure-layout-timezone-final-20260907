@@ -79,3 +79,5 @@ A implementação, testes locais e limitações estão registrados em [docs/qa/g
 
 
 - [x] **SERVICEDESK-LAB2-20261215:** Integração do Service Desk da main Lab2 concluída e validada funcionalmente no ambiente local, com portal, arquivos protegidos, pesquisas, permissões e correção de deadlock. Campanhas/propostas preservadas. Lint corrigido; envio desta branch, CI e imagem autorizados em 2026-12-15, ainda em execução. Sem deploy. [QA](docs/qa/gopure-service-desk-lab2-20261215.md).
+
+- [x] **SERVICEDESK-TECNICO-20261216:** Concessão explícita de uma unidade para conta técnica, mantendo perfil de agente e identidade global. Implementação e 25 exemplos locais aprovados em branch isolada; CI e imagem em andamento. Sem deploy. [QA](docs/qa/gopure-service-desk-acesso-tecnico-20261216.md).

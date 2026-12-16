@@ -55,4 +55,16 @@ RSpec.describe 'CP6-D01 native client structural API', type: :request do
     get "#{root}/units", headers: headers
     expect(response).to have_http_status(:forbidden)
   end
+
+  it 'keeps technical grants outside the ordinary HTTP command and rejects injected opt-in fields' do
+    technical = create(:account_user, account: sd_account, user: create(:user, type: 'SuperAdmin'), role: :agent)
+    record = { unit_id: sd_unit.id, account_user_id: technical.id, active: true }
+    post "#{root}/unit_memberships", headers: headers.merge('Idempotency-Key' => 'technical-normal-api'),
+                                     params: { record: record, reason: 'Synthetic API grant' }, as: :json
+    expect(response).to have_http_status(:forbidden)
+    post "#{root}/unit_memberships", headers: headers.merge('Idempotency-Key' => 'technical-injected-api'),
+                                     params: { record: record.merge(technical_grant: true), reason: 'Synthetic API grant' }, as: :json
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(JrcServiceDesk::UnitMembership.where(account_user: technical)).to be_empty
+  end
 end

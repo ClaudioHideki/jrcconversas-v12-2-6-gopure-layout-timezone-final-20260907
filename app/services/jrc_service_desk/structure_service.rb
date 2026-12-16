@@ -16,7 +16,7 @@ class JrcServiceDesk::StructureService
   def update(resource:, record_id:, attributes:, reason:, idempotency_key:, expected_revision:)
     data = JrcServiceDesk::StructureContract.attributes(resource, attributes, create: false)
     mutate(resource, data, reason, idempotency_key, JrcServiceDesk::Input.id(record_id),
-      JrcServiceDesk::StructureContract.revision(expected_revision))
+           JrcServiceDesk::StructureContract.revision(expected_revision))
   end
 
   private
@@ -26,13 +26,14 @@ class JrcServiceDesk::StructureService
     reason = JrcServiceDesk::StructureContract.reason(reason)
     key = JrcServiceDesk::Input.request_key(key)
     fingerprint = JrcServiceDesk::CanonicalJson.digest('resource' => resource, 'id' => record_id,
-      'revision' => revision, 'fields' => data, 'reason' => reason)
+                                                       'revision' => revision, 'fields' => data, 'reason' => reason)
     with_authority(resource) do
       audit = JrcServiceDesk::StructureAudit.new(account: @context.account, actor: @context.user, account_user: @context.account_user)
       prior = audit.prior(key)
       if prior
         info = audit.metadata(prior)
         raise JrcServiceDesk::IdempotencyConflict unless info['resource'] == resource && info['fingerprint'] == fingerprint
+
         record = klass.where(account_id: @context.account.id).find(info.fetch('record_id'))
         authorize!(record, :update?)
         next Result.new(record: record, audit_id: prior.id)
@@ -42,6 +43,7 @@ class JrcServiceDesk::StructureService
       if record_id && JrcServiceDesk::StructureRecords.revision(resource, record) != revision
         raise ActiveRecord::StaleObjectError.new(record, 'update')
       end
+
       before = record_id ? JrcServiceDesk::StructureRecords.attributes(resource, record) : nil
       record.assign_attributes(data)
       validate_links!(resource, record, !record_id.nil?)
@@ -52,27 +54,10 @@ class JrcServiceDesk::StructureService
   end
 
   def with_authority(resource)
-    JrcServiceDesk::Base.transaction do
-      initial = fresh_context!
-      # Same outer Account lock order as operational commands. No opposite Unit->Account lock.
-      Account.where(id: initial.account.id).lock.take!
-      User.where(id: initial.user.id).lock('FOR SHARE').take!
-      au = AccountUser.where(id: initial.account_user.id, account_id: initial.account.id, user_id: initial.user.id).lock('FOR SHARE').take!
-      if au.respond_to?(:custom_role_id) && au.custom_role_id.present?
-        raise Pundit::NotAuthorizedError unless au.custom_role
-
-        au.custom_role.class.where(id: au.custom_role_id, account_id: initial.account.id).lock('FOR SHARE').take!
-      end
-      @context = fresh_context!
-      raise Pundit::NotAuthorizedError unless @context.allowed?(resource)
+    JrcServiceDesk::StructureAuthority.new(@native_context).with_lock(resource) do |context|
+      @context = context
       yield
     end
-  end
-
-  def fresh_context!
-    context = JrcServiceDesk::StructureContext.new(@native_context)
-    raise Pundit::NotAuthorizedError unless context.available?
-    context
   end
 
   def authorize!(record, action)

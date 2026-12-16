@@ -73,3 +73,7 @@ Evidências locais deste incremento: [QA CRM simplificado](docs/qa/gopure-crm-si
 ## Incremento 2026-12-15 — Service Desk Lab2
 
 - [x] Integração seletiva e validação funcional local concluídas, com dependências, isolamento e regressões GoPure. Lint corrigido; CI e publicação autorizadas em 2026-12-15. Aceite operacional permanece separado. [ADR 0018](docs/adr/0018-integrar-service-desk-lab2.md).
+
+## Incremento 2026-12-16 — Acesso técnico ao Service Desk
+
+Concessão explícita por unidade, sem alterar perfil ou identidade da conta técnica. [ADR 0019](docs/adr/0019-service-desk-acesso-tecnico-explicito.md). Validação e nova imagem em andamento; sem deploy automático.
