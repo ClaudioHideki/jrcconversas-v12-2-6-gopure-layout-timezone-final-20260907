@@ -27,6 +27,7 @@
 
 class AccountUser < ApplicationRecord
   include AvailabilityStatusable
+  include JrcServiceDesk::AutomaticAccountUserAccess
 
   belongs_to :account
   belongs_to :user

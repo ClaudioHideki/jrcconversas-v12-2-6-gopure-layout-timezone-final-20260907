@@ -2,7 +2,7 @@ name: GoPure - Service Desk CI
 
 on:
   push:
-    branches: [codex/gopure-service-desk-lab2-20261215, codex/gopure-service-desk-technical-access-20261216]
+    branches: [codex/gopure-service-desk-lab2-20261215, codex/gopure-service-desk-technical-access-20261216, codex/gopure-service-desk-auto-access-20261217]
   workflow_dispatch:
 
 permissions:
@@ -107,6 +107,11 @@ jobs:
           app/jobs/send_reply_job.rb
           app/services/jrc_service_desk/structure_authority.rb
           app/services/jrc_service_desk/technical_membership_service.rb
+          app/services/jrc_service_desk/automatic_access_policy_service.rb
+          app/services/jrc_service_desk/automatic_membership_service.rb
+          app/jobs/jrc_service_desk/automatic_membership_job.rb
+          app/models/concerns/jrc_service_desk/automatic_account_user_access.rb
+          app/models/concerns/jrc_service_desk/automatic_confirmed_user_access.rb
       - name: Aplicar migrations em banco sintetico
         id: migrations
         run: bundle exec rails db:migrate
@@ -116,7 +121,7 @@ jobs:
           spec/models/jrc_service_desk spec/policies/jrc_service_desk
           spec/services/jrc_service_desk spec/serializers/jrc_service_desk
           spec/services/jrc_relationship/survey* spec/services/jrc_relationship/automatic_service_desk_surveys*
-          --exclude-pattern '**/{closure_revision_concurrency_spec,integrated_assignment_concurrency_spec}.rb'
+          --exclude-pattern '**/{closure_revision_concurrency_spec,integrated_assignment_concurrency_spec,automatic_membership_service_concurrency_spec}.rb'
       - name: Banco separado das requisicoes e adaptadores
         id: request_schema
         if: ${{ !cancelled() && steps.migrations.outcome == 'success' }}
@@ -139,6 +144,7 @@ jobs:
           spec/services/jrc_nico/helpdesk/r5_evidence_access_spec.rb
           spec/enterprise/models/custom_role_spec.rb
           spec/enterprise/controllers/api/v1/accounts/custom_roles_controller_spec.rb
+          spec/models/account_user_spec.rb spec/models/user_spec.rb
       - name: Carregamento Rails
         if: ${{ !cancelled() && steps.migrations.outcome == 'success' }}
         run: bundle exec rails zeitwerk:check
@@ -187,6 +193,7 @@ jobs:
           spec/services/jrc_service_desk/shared_requesters_concurrency_spec.rb
           spec/services/jrc_service_desk/closure_revision_concurrency_spec.rb
           spec/services/jrc_service_desk/integrated_assignment_concurrency_spec.rb
+          spec/services/jrc_service_desk/automatic_membership_service_concurrency_spec.rb
       - name: Banco separado dos gates NICO
         env:
           POSTGRES_DATABASE: jrc_nico_broker_candidate_test

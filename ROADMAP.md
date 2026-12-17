@@ -77,3 +77,7 @@ Evidências locais deste incremento: [QA CRM simplificado](docs/qa/gopure-crm-si
 ## Incremento 2026-12-16 — Acesso técnico ao Service Desk
 
 Concessão explícita por unidade, sem alterar perfil ou identidade da conta técnica. [ADR 0019](docs/adr/0019-service-desk-acesso-tecnico-explicito.md). Validação e nova imagem em andamento; sem deploy automático.
+
+## Incremento 2026-12-17 — Acesso automático ao Service Desk
+
+Automatizar a inscrição na unidade autorizada para novos usuários confirmados, mantendo os perfis existentes e a revogação. Opt-in por conta, sem concessão global. Base na imagem técnica já publicada em 2026-12-16. [ADR 0020](docs/adr/0020-service-desk-acesso-automatico.md). Sem alteração de campanhas/propostas ou deploy automático.
