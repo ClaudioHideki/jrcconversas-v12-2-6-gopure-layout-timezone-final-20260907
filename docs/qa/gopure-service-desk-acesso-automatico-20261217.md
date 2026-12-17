@@ -12,4 +12,6 @@ Comando final de ativação: um exemplo sintético aprovado, executando o comand
 
 Cobertura nova: autorização explícita da política, isolamento de conta/unidade, confirmação de convite, perfis, capacidades dinâmicas, origem do recibo, jobs duplicados, suspensão da feature/política, unidade/operadora inativas, exclusão de vínculo e concorrência PostgreSQL com revogação.
 
+A revisão adicional reproduziu um efeito indesejado de `reload` sobre o objeto Account em memória recebido pelo callback. A consulta da política passou a usar uma instância separada, preservando alterações de formulário ainda não salvas, inclusive em contas sem adesão. Regressão específica demonstrada antes da correção. Rodada final com MFA configurado: 85 exemplos, zero falhas e nenhum pendente; lint novamente com zero infrações nos oito arquivos novos.
+
 As verificações usam exclusivamente PostgreSQL/Redis sintéticos locais ou runners GitHub. Sem mensagens reais, acesso a bancos produtivos, deploy, merge na main ou substituição de tags anteriores/latest. Sem alterações nos arquivos de campanhas/propostas, Dockerfiles, Compose e workflow habitual de publicação. Nenhuma migration nova. A configuração produtiva permanece uma etapa manual após a imagem.

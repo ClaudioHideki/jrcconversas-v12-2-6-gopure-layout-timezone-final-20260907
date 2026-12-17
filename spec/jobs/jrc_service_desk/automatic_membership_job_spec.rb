@@ -130,6 +130,9 @@ RSpec.describe JrcServiceDesk::AutomaticMembershipJob, type: :job do
 
   it 'does not enqueue or grant access for accounts without an explicit policy' do
     expect { target }.not_to have_enqueued_job(described_class)
+    sd_account.name = 'Unsaved account form change'
+    expect { described_class.enqueue_for(target) }.not_to have_enqueued_job(described_class)
+    expect(sd_account.name).to eq('Unsaved account form change')
     described_class.perform_now(target.id)
     expect(JrcServiceDesk::UnitMembership.where(account_user: target)).to be_empty
   end

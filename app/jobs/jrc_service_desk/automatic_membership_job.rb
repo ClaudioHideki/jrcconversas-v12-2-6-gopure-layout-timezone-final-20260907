@@ -4,7 +4,7 @@ class JrcServiceDesk::AutomaticMembershipJob < ApplicationJob
   queue_as :default
 
   def self.enqueue_for(member)
-    account = member.account.reload
+    account = Account.find(member.account_id)
     return unless account.feature_enabled?('jrc_service_desk') && account.internal_attributes[JrcServiceDesk::AutomaticAccessPolicyService::KEY]
 
     perform_later(member.id)
