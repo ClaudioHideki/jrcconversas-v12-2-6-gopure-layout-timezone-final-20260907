@@ -3,6 +3,11 @@
 # Reuses the native public knowledge base. Draft/internal material is never
 # widened into customer visibility by the Service Desk integration.
 class JrcServiceDesk::KnowledgeQuery
+  def self.allowed?(context)
+    JrcServiceDesk::ModulePolicy.new(context.to_h, :service_desk).show? &&
+      ArticlePolicy.new(context.to_h, Article).index? && context.account.feature_enabled?('help_center')
+  end
+
   def initialize(user_context:)
     @context = JrcServiceDesk::OperationalContext.new(user_context)
   end
@@ -39,9 +44,7 @@ class JrcServiceDesk::KnowledgeQuery
   end
 
   def authorize!
-    allowed = JrcServiceDesk::ModulePolicy.new(@context.to_h, :service_desk).show? &&
-              ArticlePolicy.new(@context.to_h, Article).index? && @context.account.feature_enabled?('help_center')
-    raise Pundit::NotAuthorizedError unless allowed
+    raise Pundit::NotAuthorizedError unless self.class.allowed?(@context)
   end
 
   def public_articles(portals)

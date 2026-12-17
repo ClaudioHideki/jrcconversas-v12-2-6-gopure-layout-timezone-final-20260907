@@ -94,7 +94,7 @@ const sourceLabel = computed(() => {
       </dl>
       <details class="mt-3 text-sm">
         <summary class="cursor-pointer text-n-blue-11">
-          {{ t('CRM.SETTINGS_LAYOUT.fields.TITLE') }}
+          {{ t('JRC_SERVICE_DESK.REDESIGN_DETAIL.additional_fields') }}
         </summary>
         <dl class="mt-2 grid gap-2">
           <div

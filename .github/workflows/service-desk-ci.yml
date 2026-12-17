@@ -107,6 +107,8 @@ jobs:
           app/services/jrc_service_desk/clock_breach_query.rb
           app/services/jrc_service_desk/query_parameters.rb
           app/services/jrc_service_desk/ticket_query.rb
+          app/services/jrc_service_desk/knowledge_query.rb
+          app/services/jrc_service_desk/ui_capability_projection.rb
           app/jobs/send_reply_job.rb
           app/services/jrc_service_desk/structure_authority.rb
           app/services/jrc_service_desk/technical_membership_service.rb

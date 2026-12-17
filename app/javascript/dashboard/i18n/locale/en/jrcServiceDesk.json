@@ -1695,6 +1695,7 @@
       "draft_calendar_invalid": "Draft not saved: correct the invalid calendar periods. Previous publications remain unchanged."
     },
     "REDESIGN_DETAIL": {
+      "additional_fields": "Additional fields",
       "general": "General information",
       "classification": "Classification and assignment",
       "customer": "Customer and contact",

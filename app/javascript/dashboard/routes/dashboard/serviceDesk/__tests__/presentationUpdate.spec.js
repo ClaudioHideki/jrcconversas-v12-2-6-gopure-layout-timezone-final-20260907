@@ -30,6 +30,7 @@ vi.mock('dashboard/api/serviceDeskLifecycle', () => ({
 }));
 import LifecyclePanel from '../components/LifecyclePanel.vue';
 import SupervisorPanel from '../components/SupervisorPanel.vue';
+import TicketDetailsPanel from '../components/TicketDetailsPanel.vue';
 import MetricRing from '../components/MetricRing.vue';
 import TicketDialogView from '../views/TicketDialogView.vue';
 
@@ -79,6 +80,19 @@ afterEach(() => {
 });
 
 describe('Service Desk presentation preserves operational authority', () => {
+  it('renders additional classification using only the Service Desk locale', () => {
+    mocks.session = {
+      state: reactive({ status: 'ready', context: lcContext() }),
+    };
+    const wrapper = mount(TicketDetailsPanel, {
+      props: { ticket: lcTicket() },
+      global: globals(),
+    });
+    wrappers.push(wrapper);
+    expect(wrapper.get('summary').text()).toBe('Campos adicionais');
+    expect(wrapper.text()).not.toContain('CRM.SETTINGS_LAYOUT');
+  });
+
   it('offers closure only from an authorized server option and selecting it does not submit', async () => {
     mocks.session = {
       state: reactive({ status: 'ready', context: lcContext() }),

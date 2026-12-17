@@ -1695,6 +1695,7 @@
       "draft_calendar_invalid": "Rascunho não salvo: corrija os períodos inválidos no calendário. Publicações anteriores permanecem inalteradas."
     },
     "REDESIGN_DETAIL": {
+      "additional_fields": "Campos adicionais",
       "general": "Informações gerais",
       "classification": "Classificação e atribuição",
       "customer": "Cliente e contato",

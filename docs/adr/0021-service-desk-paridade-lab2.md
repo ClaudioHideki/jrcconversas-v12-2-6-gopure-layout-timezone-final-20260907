@@ -15,3 +15,8 @@ Preservar a autoridade técnica explícita, a adesão automática opcional por c
 Testar API direta, conta/unidade/equipe, capacidades, revogação, ciclo de SLA, paginação e cancelamento de respostas atrasadas. Comparar no navegador os assets exatos da imagem Lab2 com os assets da CI GoPure, usando backend sintético compatível e o mesmo perfil/dados/resolução. Esta comparação não representa acesso à produção do Lab2.
 
 Executar CIs no SHA final antes de uma única publicação consolidada. Sem migration nova, mudança em campanhas/propostas/Compose, deploy ou ativação de política em produção. Evidências e limites: [QA](../qa/gopure-service-desk-paridade-lab2-20261217.md).
+
+
+## Complemento da validação no navegador
+
+O detalhe dependia de uma tradução do CRM ausente na GoPure; o rótulo passa a pertencer exclusivamente ao dicionário do Service Desk, sem modificar telas ou traduções do CRM. A base de conhecimento tinha endpoint e tela, mas não projetava a capacidade de navegação. A projeção passa a reutilizar o mesmo predicado da consulta nativa: vínculo operacional, permissão ArticlePolicy e feature help_center. Não se habilita essa feature em produção nem se publicam artigos automaticamente. Os testes reproduziram as falhas antes da correção e cobrem feature desativada e revogação.

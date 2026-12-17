@@ -55,4 +55,19 @@ RSpec.describe JrcServiceDesk::KnowledgeQuery do
       expect { query.call(parameters: parameters) }.to raise_error(ArgumentError)
     end
   end
+
+  it 'projects knowledge navigation from the same live native authorization as the read API' do
+    projection = -> { JrcServiceDesk::UiContextService.new(user_context: sd_context).call.dig(:capabilities, 'knowledge', :index) }
+    expect(projection.call).to be(true)
+    sd_account.disable_features!('help_center')
+    expect(projection.call).to be(false)
+    expect { query.call }.to raise_error(Pundit::NotAuthorizedError)
+  end
+
+  it 'removes projected knowledge access when the operational unit grant is revoked' do
+    sd_membership.update!(active: false)
+    context = JrcServiceDesk::OperationalContext.new(sd_context)
+    expect(JrcServiceDesk::UiCapabilityProjection.new(context).call.dig('knowledge', :index)).to be(false)
+    expect { query.call }.to raise_error(Pundit::NotAuthorizedError)
+  end
 end
