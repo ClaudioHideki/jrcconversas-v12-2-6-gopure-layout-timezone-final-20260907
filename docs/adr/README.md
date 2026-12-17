@@ -48,3 +48,5 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 - [0019 — Concessão explícita para contas técnicas no Service Desk](0019-service-desk-acesso-tecnico-explicito.md).
 
 - [0020 — Acesso automático de novos usuários ao Service Desk](0020-service-desk-acesso-automatico.md).
+
+- [0021 — Paridade seletiva do Service Desk publicado no Lab2](0021-service-desk-paridade-lab2.md).

@@ -146,7 +146,15 @@ const render = (component = OverviewView, props = {}) => {
         },
         OverviewOperations: {
           props: ['data', 'section'],
-          template: '<div data-testid="supervision" />',
+          emits: ['attention'],
+          template:
+            '<div data-testid="supervision"><button data-attention="unassigned" @click="$emit(\'attention\', \'unassigned\')">Unassigned</button><button data-attention="breached" @click="$emit(\'attention\', \'breached\')">Breached</button></div>',
+        },
+        PaginationFooter: {
+          props: ['currentPage', 'totalItems', 'itemsPerPage'],
+          emits: ['update:currentPage'],
+          template:
+            '<button data-attention-next @click="$emit(\'update:currentPage\', currentPage + 1)">Next page</button>',
         },
         OverviewSignals: { template: '<div />' },
         TicketTable: {
@@ -501,5 +509,78 @@ describe('Overview request sharing and independent loading', () => {
     await flushPromises();
     expect(card('resolved').props('value')).toBe(6);
     expect(card('waiting').props('value')).toBe(2);
+  });
+
+  it('opens attention inline, preserves the current search and pages ten tickets at a time', async () => {
+    mocks.route.query = { q: 'Current search' };
+    mocks.list.mockImplementation(async (account, _resource, query) => {
+      if (!query.attention) return recentPayload(account, query);
+      const ids =
+        query.page === 2
+          ? [110]
+          : Array.from({ length: 10 }, (_, index) => 100 + index);
+      return collection(
+        ids.map(id =>
+          ticket({ id: String(id), title: `Attention result ${id}` })
+        ),
+        {
+          account_id: account,
+          meta: { total: 11, page: query.page, per_page: 10 },
+        }
+      );
+    });
+    render();
+    await flushPromises();
+    await wrapper.get('[data-attention="unassigned"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenLastCalledWith(
+      '1',
+      'tickets',
+      { q: 'Current search', attention: 'unassigned', page: 1, per_page: 10 },
+      expect.any(AbortSignal)
+    );
+    expect(wrapper.text()).toContain('Attention result 100');
+    expect(wrapper.text()).not.toContain('Attention result 110');
+    expect(mocks.push).not.toHaveBeenCalled();
+    await wrapper.get('[data-attention-next]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Attention result 110');
+    expect(wrapper.text()).not.toContain('Attention result 100');
+    const close = wrapper
+      .findAll('button')
+      .find(button => button.text() === keys.COMMON.close);
+    await close.trigger('click');
+    expect(wrapper.text()).not.toContain('Attention result 110');
+    expect(wrapper.find('[data-attention-next]').exists()).toBe(false);
+  });
+
+  it('closes attention on filter change and discards the previous response after cancellation', async () => {
+    const late = deferred();
+    mocks.list.mockImplementation((account, _resource, query) =>
+      query.attention
+        ? late.promise
+        : Promise.resolve(recentPayload(account, query))
+    );
+    render();
+    await flushPromises();
+    await wrapper.get('[data-attention="breached"]').trigger('click');
+    const request = mocks.list.mock.calls.find(
+      ([, , query]) => query.attention === 'breached'
+    );
+    expect(request[2]).toMatchObject({
+      attention: 'breached',
+      page: 1,
+      per_page: 10,
+    });
+    mocks.route.query = { q: 'Next filter' };
+    await flushPromises();
+    expect(request[3].aborted).toBe(true);
+    late.resolve(
+      recentPayload('1', { page: 1, per_page: 10 }, 'STALE ATTENTION RESULT')
+    );
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('STALE ATTENTION RESULT');
+    expect(wrapper.text()).toContain('Recent Account 1 Next filter');
+    expect(wrapper.find('[data-attention-next]').exists()).toBe(false);
   });
 });

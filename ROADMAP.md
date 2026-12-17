@@ -81,3 +81,7 @@ Concessão explícita por unidade, sem alterar perfil ou identidade da conta té
 ## Incremento 2026-12-17 — Acesso automático ao Service Desk
 
 Automatizar a inscrição na unidade autorizada para novos usuários confirmados, mantendo os perfis existentes e a revogação. Opt-in por conta, sem concessão global. Base na imagem técnica já publicada em 2026-12-16. [ADR 0020](docs/adr/0020-service-desk-acesso-automatico.md). Sem alteração de campanhas/propostas ou deploy automático.
+
+## Consolidação 2026-12-17 — Service Desk publicado Lab2
+
+Atualização seletiva de Visão Geral/SLA, auditoria das demais telas e acesso automático preservado. [ADR 0021](docs/adr/0021-service-desk-paridade-lab2.md). Validações finais e publicação em andamento, sem deploy.

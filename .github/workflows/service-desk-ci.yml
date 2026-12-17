@@ -104,6 +104,9 @@ jobs:
           app/controllers/api/v1/accounts/relationship/survey_administration_controller.rb
           app/controllers/concerns/jrc_relationship/survey_record_actions.rb
           app/services/jrc_service_desk/portal_creation_service.rb
+          app/services/jrc_service_desk/clock_breach_query.rb
+          app/services/jrc_service_desk/query_parameters.rb
+          app/services/jrc_service_desk/ticket_query.rb
           app/jobs/send_reply_job.rb
           app/services/jrc_service_desk/structure_authority.rb
           app/services/jrc_service_desk/technical_membership_service.rb

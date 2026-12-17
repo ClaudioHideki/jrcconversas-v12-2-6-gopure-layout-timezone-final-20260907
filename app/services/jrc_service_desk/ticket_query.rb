@@ -2,6 +2,7 @@
 
 class JrcServiceDesk::TicketQuery
   attr_reader :context, :parameters, :relation
+
   CATALOGS = { 'status_id' => JrcServiceDesk::TicketStatus, 'priority_id' => JrcServiceDesk::Priority,
                'category_id' => JrcServiceDesk::Category, 'queue_id' => JrcServiceDesk::Queue }.freeze
   SORTS = { 'updated_at_desc' => { updated_at: :desc, id: :desc },
@@ -16,6 +17,7 @@ class JrcServiceDesk::TicketQuery
     authorized = Pundit.policy_scope!(context.to_h, JrcServiceDesk::Ticket)
     @relation = scope ? authorized.where(id: scope.select(:id)) : authorized
     apply_filters!
+    apply_attention! if @parameters['attention']
   end
 
   def collection
@@ -28,11 +30,47 @@ class JrcServiceDesk::TicketQuery
 
   private
 
+  def apply_attention!
+    raise Pundit::NotAuthorizedError unless context.capability?(:dashboard_view)
+
+    @relation = context.supervision_access.scope(relation, permission: 'dashboard_view')
+    @relation = if parameters['attention'] == 'unassigned'
+                  relation.joins(:status).where(assignee_membership_id: nil, jrc_service_desk_ticket_statuses: { phase: %w[open waiting] })
+                else
+                  relation.where(id: breached_ticket_ids)
+                end
+  end
+
+  def breached_ticket_ids
+    raise Pundit::NotAuthorizedError unless context.capability?(:sla_view)
+
+    visible = context.supervision_access.scope(relation, permission: 'sla_view')
+    latest_cycles = JrcServiceDesk::SlaCycle.where(account_id: context.account.id, ticket_id: visible.select(:id))
+                                            .group(:ticket_id).maximum(:id).values
+    clocks = JrcServiceDesk::SlaClock.where(account_id: context.account.id, sla_cycle_id: latest_cycles)
+    JrcServiceDesk::ClockBreachQuery.running_breaches(clocks).map(&:ticket_id).uniq
+  end
+
   def apply_filters!
+    units = filter_units!
+    apply_customer_company!
+    apply_customer_segment!
+    filter_team!
+    filter_dates!
+    filter_catalogs!(units)
+    filter_assignee!(units)
+    filter_assignment!
+    filter_phase!
+    @relation = relation.where(origin_channel: parameters['source']) if parameters['source']
+    filter_search!
+  end
+
+  def filter_units!
     units = context.view_unit_scope
     if parameters['operator_company_id']
       id = parameters['operator_company_id']
       raise ActiveRecord::RecordNotFound unless units.exists?(operator_company_id: id)
+
       units = units.where(operator_company_id: id)
     end
     if parameters['unit_id']
@@ -40,13 +78,18 @@ class JrcServiceDesk::TicketQuery
       units = units.where(id: parameters['unit_id'])
     end
     @relation = relation.where(unit_id: units.select(:id))
-    apply_customer_company!
-    apply_customer_segment!
-    if parameters['team_id']
-      team = Team.where(account_id: context.account.id).find(parameters['team_id'])
-      Pundit.authorize(context.to_h, team, :show?)
-      @relation = relation.where(team_id: team.id)
-    end
+    units
+  end
+
+  def filter_team!
+    return unless parameters['team_id']
+
+    team = Team.where(account_id: context.account.id).find(parameters['team_id'])
+    Pundit.authorize(context.to_h, team, :show?)
+    @relation = relation.where(team_id: team.id)
+  end
+
+  def filter_dates!
     %w[created_from created_to].each do |key|
       next unless parameters[key]
 
@@ -55,30 +98,44 @@ class JrcServiceDesk::TicketQuery
       boundary = Time.zone.local(date.year, date.month, date.day)
       @relation = relation.where("jrc_service_desk_tickets.created_at #{key == 'created_from' ? '>=' : '<'} ?", boundary)
     end
+  end
+
+  def filter_catalogs!(units)
     CATALOGS.each do |key, model|
       next unless parameters[key]
+
       model.where(account_id: context.account.id, unit_id: units.select(:id)).find(parameters[key])
       @relation = relation.where(key => parameters[key])
     end
-    if parameters['assignee_id']
-      grants = JrcServiceDesk::UnitMembership.operational.where(account_id: context.account.id, unit_id: units.select(:id),
-                                                      account_user_id: parameters['assignee_id'])
-      raise ActiveRecord::RecordNotFound unless grants.exists?
-      @relation = relation.where(assignee_membership_id: grants.select(:id))
-    end
-    if parameters['mine']
-      @relation = relation.where(assignee_membership_id: context.active_memberships.select(:id))
-    end
-    @relation = relation.where(assignee_membership_id: nil) if parameters['assignment'] == 'unassigned'
-    if parameters['phase']
-      phases = { 'active' => %w[open waiting], 'finished' => %w[resolved closed],
-                 'archived' => %w[resolved closed cancelled] }.fetch(parameters['phase'], [parameters['phase']])
-      @relation = relation.joins(:status).where(jrc_service_desk_ticket_statuses: { phase: phases })
-    end
-    @relation = relation.where(origin_channel: parameters['source']) if parameters['source']
-    return if parameters['q'].nil? || parameters['q'].empty?
+  end
 
+  def filter_assignee!(units)
+    return unless parameters['assignee_id']
+
+    grants = JrcServiceDesk::UnitMembership.operational.where(account_id: context.account.id, unit_id: units.select(:id),
+                                                              account_user_id: parameters['assignee_id'])
+    raise ActiveRecord::RecordNotFound unless grants.exists?
+
+    @relation = relation.where(assignee_membership_id: grants.select(:id))
+  end
+
+  def filter_assignment!
+    @relation = relation.where(assignee_membership_id: context.active_memberships.select(:id)) if parameters['mine']
+    @relation = relation.where(assignee_membership_id: nil) if parameters['assignment'] == 'unassigned'
+  end
+
+  def filter_phase!
+    return unless parameters['phase']
+
+    phases = { 'active' => %w[open waiting], 'finished' => %w[resolved closed],
+               'archived' => %w[resolved closed cancelled] }.fetch(parameters['phase'], [parameters['phase']])
+    @relation = relation.joins(:status).where(jrc_service_desk_ticket_statuses: { phase: phases })
+  end
+
+  def filter_search!
     q = parameters['q']
+    return if q.to_s.empty?
+
     like = "%#{ActiveRecord::Base.sanitize_sql_like(q)}%"
     match = relation.where('jrc_service_desk_tickets.title ILIKE :q OR jrc_service_desk_tickets.description ILIKE :q', q: like)
     number = JrcServiceDesk::TicketSearch.identifier(q)
@@ -88,6 +145,7 @@ class JrcServiceDesk::TicketQuery
 
   def apply_customer_company!
     return unless parameters['customer_company_id']
+
     raise Pundit::NotAuthorizedError unless context.capability?(:customers_view)
 
     raise Pundit::NotAuthorizedError unless JrcCustomers::DirectoryPolicy.new(context.to_h, :directory).access?
@@ -100,6 +158,7 @@ class JrcServiceDesk::TicketQuery
 
   def apply_customer_segment!
     return unless parameters['customer_segment_id']
+
     raise Pundit::NotAuthorizedError unless context.capability?(:customers_view)
 
     customers = JrcServiceDesk::TicketPolicy::Scope.new(context.to_h, JrcServiceDesk::Ticket).resolve_for('customers_view')
