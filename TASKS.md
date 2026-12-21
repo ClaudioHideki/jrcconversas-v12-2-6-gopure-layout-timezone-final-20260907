@@ -86,3 +86,5 @@ A implementação, testes locais e limitações estão registrados em [docs/qa/g
 - [x] **SERVICEDESK-TECNICO-20261216:** Concessão explícita de uma unidade para conta técnica, mantendo perfil de agente e identidade global. Implementação e 25 exemplos locais aprovados em branch isolada; CI e imagem em andamento. Sem deploy. [QA](docs/qa/gopure-service-desk-acesso-tecnico-20261216.md).
 
 - [x] **SERVICEDESK-PARIDADE-20261217:** Atualizações publicadas Lab2 integradas e comparação de telas/perfis/portal concluída; correções adicionais de rótulo e capacidade de conhecimento validadas. CI final e imagem consolidada autorizadas em andamento. [QA](docs/qa/gopure-service-desk-paridade-lab2-20261217.md). Sem deploy.
+
+- [ ] **CAMPANHAS-EXCEL-META** — Importação XLSX com variáveis por destinatário, editor em português e prévia por contato implementados localmente. 219 testes da suíte de interface e uma simulação local de troca de destinatário passaram. Pendente validação Rails e de integração. Sem envio ou deploy.

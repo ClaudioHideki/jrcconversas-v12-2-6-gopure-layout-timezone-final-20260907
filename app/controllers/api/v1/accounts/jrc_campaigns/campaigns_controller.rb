@@ -198,7 +198,7 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
       :operator_confirmed,
       step: [
         :kind, :subject, :body, :media_url, :file_name, :media_asset_id, :template_name, :template_namespace, :template_language,
-        { template_params: {}, inbox_overrides: {} }
+        { template_params: {}, inbox_overrides: {}, excel_variables: {} }
       ]
     )
   end
@@ -224,7 +224,7 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
     preview = JrcCampaigns::AudienceResolver.new(campaign).preview
     response = preview.except(:entries, :selectable_entries).merge(
       selection_confirmation: JrcCampaigns::AudienceConfirmation.for_entries(preview[:entries], campaign.delivery_channel),
-      sample: preview[:entries].first(20).map do |entry|
+      sample: filter_recipient_entries(preview[:entries], recipient_options[:sample_search]).first(20).map do |entry|
         recipient_json(entry, selected: true)
       end
     )
@@ -249,7 +249,7 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   end
 
   def recipient_preview_params
-    params.permit(:include_recipients, :recipient_search, :recipient_page, :recipient_per_page)
+    params.permit(:sample_search, :include_recipients, :recipient_search, :recipient_page, :recipient_per_page)
   end
 
   def filter_recipient_entries(entries, search)
@@ -270,7 +270,7 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
       email: entry.email,
       source: entry.source,
       selected: selected
-    }
+    }.merge(entry.metadata.to_h.slice(:excel_variables))
   end
 
   def reschedule_pending_launch

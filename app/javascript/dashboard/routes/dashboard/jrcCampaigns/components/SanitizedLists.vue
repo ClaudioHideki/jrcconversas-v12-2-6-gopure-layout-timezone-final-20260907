@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import JrcCampaignsAPI from 'dashboard/api/jrcCampaigns';
 import { useAlert } from 'dashboard/composables';
+import { readContacts } from '../excelContacts';
 import { parseContactList } from '../contactListParser';
 
 defineProps({
@@ -17,7 +18,10 @@ const saving = ref(false);
 const result = ref(null);
 
 const error = ref('');
+const excelExample = '{{1}}, {{2}}, {{3}}';
+const excel = ref(null);
 const parsed = computed(() => {
+  if (excel.value) return excel.value;
   try {
     return { entries: parseContactList(inputText.value), failed: false };
   } catch {
@@ -31,11 +35,22 @@ const loadCsv = async event => {
   error.value = '';
   result.value = null;
   try {
-    inputText.value = await file.text();
-    if (!name.value) name.value = file.name.replace(/\.csv$/i, '');
+    excel.value = null;
+    inputText.value = '';
+    saving.value = true;
+    if (/\.xlsx$/i.test(file.name)) excel.value = await readContacts(file);
+    else inputText.value = await file.text();
+    if (!name.value) name.value = file.name.replace(/\.(csv|xlsx)$/i, '');
   } catch {
     inputText.value = '';
-    error.value = t('JRC_CAMPAIGNS.SANITIZE.FILE_ERROR');
+    error.value = t(
+      /\.xlsx$/i.test(file.name)
+        ? 'JRC_CAMPAIGNS.META.EXCEL_ERROR'
+        : 'JRC_CAMPAIGNS.SANITIZE.FILE_ERROR'
+    );
+  } finally {
+    saving.value = false;
+    event.target.value = '';
   }
 };
 
@@ -50,6 +65,7 @@ const sanitize = async () => {
       entries: parsedEntries.value,
     });
     result.value = data;
+    excel.value = null;
     name.value = '';
     inputText.value = '';
     useAlert(t('JRC_CAMPAIGNS.ALERTS.SANITIZED'));
@@ -95,15 +111,22 @@ const removeList = async id => {
         </label>
         <label class="text-sm font-medium text-n-slate-12">
           {{ t('JRC_CAMPAIGNS.SANITIZE.CSV') }}
+          <span class="block text-sm font-normal">
+            {{ t('JRC_CAMPAIGNS.META.EXCEL_HELP', { example: excelExample }) }}
+          </span>
           <input
             type="file"
-            accept=".csv,text/csv"
+            accept=".xlsx,.csv,text/csv"
+            :disabled="saving"
             class="mt-1 block w-full rounded-lg border border-n-weak bg-n-background px-3 py-2 text-sm"
             @change="loadCsv"
           />
         </label>
       </div>
-      <label class="mt-4 block text-sm font-medium text-n-slate-12">
+      <label
+        v-if="!excel"
+        class="mt-4 block text-sm font-medium text-n-slate-12"
+      >
         {{ t('JRC_CAMPAIGNS.SANITIZE.PASTE') }}
         <textarea
           v-model="inputText"
@@ -113,6 +136,15 @@ const removeList = async id => {
       </label>
       <p class="mt-2 text-xs text-n-slate-12">
         {{ t('JRC_CAMPAIGNS.SANITIZE.FORMAT_HELP') }}
+      </p>
+      <p
+        v-if="excel?.skipped.length"
+        class="text-sm text-n-ruby-11"
+        role="alert"
+      >
+        {{
+          t('JRC_CAMPAIGNS.META.SKIPPED', { rows: excel.skipped.join(', ') })
+        }}
       </p>
       <p
         v-if="parsed.failed || error"

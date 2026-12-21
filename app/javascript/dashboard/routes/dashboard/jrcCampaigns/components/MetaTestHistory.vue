@@ -1,4 +1,5 @@
 <script setup>
+import { testStatus } from '../testStatus';
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from 'dashboard/api/jrcCampaigns';
@@ -59,7 +60,7 @@ const date = value =>
           {{ record.language }}
         </p>
         <p class="font-semibold">
-          {{ record.provider_status || record.status }}
+          {{ testStatus(t, record) }}
         </p>
         <p>{{ date(record.created_at) }}</p>
         <p v-if="record.accepted_at">

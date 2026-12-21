@@ -16,6 +16,7 @@ class JrcCampaigns::ApprovalService
       validate_templates!
       entries = JrcCampaigns::AudienceResolver.new(campaign).entries
       reject!(JrcCampaigns::AudienceConfirmation::MESSAGE) unless JrcCampaigns::AudienceConfirmation.new(campaign).valid_entries?(entries)
+      validate_excel_fields!(entries)
       snapshot = {
         'configuration' => configuration,
         'recipients' => entries.map do |entry|
@@ -90,6 +91,16 @@ class JrcCampaigns::ApprovalService
       end
     end
     result
+  end
+
+  def validate_excel_fields!(entries)
+    fields = campaign.steps.select { |step| step.kind == 'template' }.flat_map do |step|
+      [step.template_params, step.inbox_overrides].to_json.scan(/\{\{\s*planilha\.(v\d+)\s*\}\}/).flatten
+    end.uniq
+    return if fields.empty?
+    return if entries.all? { |entry| fields.all? { |field| entry.metadata.to_h.dig(:excel_variables, field).present? } }
+
+    reject!('Há destinatários sem os valores da planilha. Confira as variáveis da mensagem.')
   end
 
   def validate_templates!

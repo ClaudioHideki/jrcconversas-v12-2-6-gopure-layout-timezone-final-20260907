@@ -87,6 +87,7 @@
     "opus-recorder": "^8.0.5",
     "pinia": "^3.0.4",
     "qrcode": "^1.5.4",
+    "read-excel-file": "5.8.8",
     "semver": "7.6.3",
     "sip.js": "0.21.2",
     "snakecase-keys": "^8.0.1",

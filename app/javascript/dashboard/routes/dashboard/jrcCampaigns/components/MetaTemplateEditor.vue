@@ -9,6 +9,7 @@ import {
 } from '../templateConfiguration';
 
 const props = defineProps({
+  columns: { type: Array, default: () => [] },
   inboxId: { type: [Number, String], required: true },
   template: { type: Object, default: null },
   modelValue: { type: Object, required: true },
@@ -33,6 +34,17 @@ const setValue = (section, key, value) => {
   };
   emit('update:modelValue', { ...props.modelValue, processed_params: next });
 };
+const options = computed(() => [
+  { value: '{{nome}}', label: t('JRC_CAMPAIGNS.META.NAME') },
+  { value: '{{telefone}}', label: t('JRC_CAMPAIGNS.META.PHONE') },
+  { value: '{{email}}', label: t('JRC_CAMPAIGNS.META.EMAIL') },
+  ...props.columns.map(key => ({
+    value: '{{planilha.' + key + '}}',
+    label: t('JRC_CAMPAIGNS.META.COLUMN', { number: key.slice(1) }),
+  })),
+]);
+const mapping = value =>
+  options.value.find(item => item.value === value)?.value || '';
 const setButton = (index, value) => {
   const buttons = [...(processed.value.buttons || [])];
   while (buttons.length <= index) buttons.push({});
@@ -132,7 +144,11 @@ watch(
     </p>
     <div v-if="mediaKind" class="space-y-2 rounded-xl border border-n-weak p-3">
       <label class="block text-xs font-medium">
-        {{ t('JRC_CAMPAIGNS.META.MEDIA', { kind: mediaKind }) }}
+        {{
+          t('JRC_CAMPAIGNS.META.MEDIA', {
+            kind: t('JRC_CAMPAIGNS.META.' + mediaKind),
+          })
+        }}
         <input
           type="file"
           :disabled="busy"
@@ -183,26 +199,56 @@ watch(
         {{ error }}
       </p>
     </div>
+    <h4
+      v-if="
+        variables(parts.body?.text).length ||
+        variables(parts.header?.text).length
+      "
+      class="text-base font-semibold"
+    >
+      {{ t('JRC_CAMPAIGNS.META.PERSONALIZE') }}
+    </h4>
     <template v-for="section in ['header', 'body']" :key="section">
-      <label
+      <fieldset
         v-for="variable in variables(parts[section]?.text)"
-        :key="`${section}:${variable}`"
-        class="block text-xs"
+        :key="section + variable"
+        class="rounded-xl border border-n-weak p-3"
       >
-        {{ t('JRC_CAMPAIGNS.META.VARIABLE', { section, variable }) }}
-        <input
-          :value="processed[section]?.[variable] || ''"
-          class="mt-1 w-full rounded-lg border border-n-weak bg-n-background p-2 text-sm"
-          list="campaign-template-mappings"
-          @input="setValue(section, variable, $event.target.value)"
-        />
-      </label>
+        <legend class="px-1 text-sm font-medium">
+          {{
+            t('JRC_CAMPAIGNS.META.VARIABLE', {
+              section: t('JRC_CAMPAIGNS.META.' + section.toUpperCase()),
+              variable,
+            })
+          }}
+        </legend>
+        <div class="flex flex-wrap gap-2">
+          <select
+            class="min-w-40 flex-1 rounded-lg border border-n-weak bg-n-background p-2 text-sm"
+            :aria-label="t('JRC_CAMPAIGNS.META.PERSONALIZE') + ' ' + variable"
+            :value="mapping(processed[section]?.[variable])"
+            @change="setValue(section, variable, $event.target.value)"
+          >
+            <option value="">{{ t('JRC_CAMPAIGNS.META.FIXED') }}</option>
+            <option
+              v-for="choice in options"
+              :key="choice.value"
+              :value="choice.value"
+            >
+              {{ choice.label }}
+            </option>
+          </select>
+          <input
+            v-if="!mapping(processed[section]?.[variable])"
+            :value="processed[section]?.[variable] || ''"
+            class="min-w-40 flex-1 rounded-lg border border-n-weak bg-n-background p-2 text-sm"
+            :placeholder="t('JRC_CAMPAIGNS.META.VALUE')"
+            :aria-label="t('JRC_CAMPAIGNS.META.VALUE') + ' ' + variable"
+            @input="setValue(section, variable, $event.target.value)"
+          />
+        </div>
+      </fieldset>
     </template>
-    <datalist id="campaign-template-mappings">
-      <option value="{{nome}}" />
-      <option value="{{telefone}}" />
-      <option value="{{email}}" />
-    </datalist>
     <template v-for="(button, index) in parts.buttons" :key="index">
       <label
         v-if="button.type === 'URL' && variables(button.url).length"

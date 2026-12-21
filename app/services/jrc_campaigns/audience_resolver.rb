@@ -182,9 +182,16 @@ class JrcCampaigns::AudienceResolver
         phone_number: entry.normalized_phone.presence || entry.phone_number,
         email: entry.normalized_email.presence || entry.email,
         source: 'sanitized_list',
-        metadata: { sanitized_entry_id: entry.id, sanitized_list_id: list.id }
+        metadata: { sanitized_entry_id: entry.id, sanitized_list_id: list.id, excel_variables: excel_variables(entry) }.compact
       )
     end
+  end
+
+  def excel_variables(entry)
+    values = entry.metadata.to_h['excel_variables']
+    return unless values.is_a?(Hash)
+
+    values.select { |key, value| key.match?(/\Av[1-9]\d?\z/) && value.is_a?(String) && value.length <= 1024 }.presence
   end
 
   def blacklisted_phones

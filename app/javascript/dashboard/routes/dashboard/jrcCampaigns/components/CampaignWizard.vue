@@ -1,8 +1,10 @@
 <script setup>
+import { testStatus } from '../testStatus';
 import { zonedTimeToUtc, formatInTimeZone } from 'date-fns-tz';
 import MetaTestHistory from './MetaTestHistory.vue';
 import MetaTemplateEditor from './MetaTemplateEditor.vue';
 import {
+  variables,
   templateErrors,
   templateParts,
   parseTemplateJson,
@@ -826,6 +828,44 @@ const syncMetaTemplates = async () => {
     syncingTemplates.value = false;
   }
 };
+const sampleSearch = ref('');
+const matches = ref(null);
+const sampleIndex = ref(0);
+const sampleRows = computed(
+  () => matches.value ?? audiencePreview.value.sample ?? []
+);
+const previewContact = computed(() => sampleRows.value[sampleIndex.value]);
+const excelFields = computed(() =>
+  Object.keys(audiencePreview.value.sample?.[0]?.excel_variables || {})
+);
+let lookup = 0;
+watch([audienceSelectionSignature, audiencePreview], () => {
+  lookup += 1;
+  matches.value = null;
+  sampleIndex.value = 0;
+  sampleSearch.value = '';
+});
+const searchSample = async () => {
+  lookup += 1;
+  const request = lookup;
+  matches.value = null;
+  sampleIndex.value = 0;
+  if (!sampleSearch.value.trim()) return;
+  try {
+    const { data } = await JrcCampaignsAPI.audiencePreview(
+      {
+        inbox_id: selectedInboxIds.value[0],
+        audience_type: form.audience_type,
+        delivery_channel: form.delivery_channel,
+        audience_config: form.audience_config,
+      },
+      { sample_search: sampleSearch.value.trim() }
+    );
+    if (request === lookup) matches.value = data.sample || [];
+  } catch {
+    if (request === lookup) useAlert(t('JRC_CAMPAIGNS.ALERTS.ACTION_FAILED'));
+  }
+};
 const selectTemplate = (message, value) => {
   const [name, language] = value.split('::');
   const template = templates.value.find(
@@ -836,7 +876,15 @@ const selectTemplate = (message, value) => {
   message.template_namespace = template?.namespace || '';
   message.variableMappings = {};
   message.variableValues = {};
-  updateTemplateParams(message, {});
+  const body = Object.fromEntries(
+    variables(templateParts(template).body?.text)
+      .filter(key => excelFields.value.includes('v' + key))
+      .map(key => [key, '{{planilha.v' + key + '}}'])
+  );
+  updateTemplateParams(
+    message,
+    Object.keys(body).length ? { processed_params: { body } } : {}
+  );
 };
 const selectInboxTemplate = (message, inbox, value) => {
   const [name, language] = value.split('::');
@@ -1136,26 +1184,27 @@ const sendTest = async (message = activeMessage.value) => {
     item => Number(item.id) === Number(form.inboxLinks[0].inbox_id)
   );
   const evolution = ['evolution', 'broker'].includes(inbox?.connector);
-  if (
-    !isEmail.value &&
-    !window.confirm(
-      inbox.connector === 'broker'
-        ? t('JRC_CAMPAIGNS.BROKER.CONFIRM_TEST', {
-            sender: inbox.phone_number,
-            recipient: testDestination.value,
-          })
-        : t(
-            evolution
-              ? 'JRC_CAMPAIGNS.EVOLUTION.CONFIRM_TEST'
-              : 'JRC_CAMPAIGNS.META.CONFIRM_TEST',
-            {
-              sender: inbox.phone_number,
-              recipient: testDestination.value,
-            }
-          )
-    )
-  )
+  const usesExcel =
+    message.kind === 'template' &&
+    message.templateParamsText.includes('planilha.');
+  if (usesExcel && !previewContact.value?.excel_variables) {
+    useAlert(t('JRC_CAMPAIGNS.META.NO_RESULT'));
     return;
+  }
+  if (!isEmail.value) {
+    let key = 'JRC_CAMPAIGNS.META.CONFIRM_TEST';
+    if (inbox.connector === 'broker') key = 'JRC_CAMPAIGNS.BROKER.CONFIRM_TEST';
+    else if (evolution) key = 'JRC_CAMPAIGNS.EVOLUTION.CONFIRM_TEST';
+    else if (usesExcel) key = 'JRC_CAMPAIGNS.META.EXCEL_TEST';
+    const fields = {
+      sender: inbox.phone_number,
+      recipient: testDestination.value,
+    };
+    if (usesExcel)
+      fields.person =
+        previewContact.value.name || previewContact.value.phone_number;
+    if (!window.confirm(t(key, fields))) return;
+  }
   testSending.value = true;
   try {
     const payload = {
@@ -1165,6 +1214,10 @@ const sendTest = async (message = activeMessage.value) => {
       inbox_id: form.inboxLinks[0].inbox_id,
       step: serializeStep(message),
     };
+    if (usesExcel) {
+      payload.step.excel_variables =
+        previewContact.value?.excel_variables || {};
+    }
     let signature = null;
     if (!isEmail.value) {
       signature = JSON.stringify(payload);
@@ -1268,12 +1321,31 @@ const previewVariableValue = (message, variable) => {
   };
   return values[mapping] || `{{${variable}}}`;
 };
+const previewValue = value => {
+  const person = previewContact.value;
+  const values = {
+    nome: person?.name,
+    telefone: person?.phone_number,
+    email: person?.email,
+    'contact.name': person?.name,
+    'contact.phone_number': person?.phone_number,
+    'contact.email': person?.email,
+    'account.name': props.metadata.account_name,
+    'inbox.name': selectedSendingInboxes.value[0]?.name,
+  };
+  return String(value || '…').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => {
+    if (key.startsWith('planilha.'))
+      return person?.excel_variables?.[key.slice(9)] || '…';
+    return (Object.hasOwn(values, key) && values[key]) || '…';
+  });
+};
 const renderMetaText = (message, section) =>
   (metaParts(message)[section]?.text || '').replace(
     /\{\{\s*([^{}]+?)\s*\}\}/g,
     (_, key) =>
-      buildTemplateParamsSafely(message).processed_params?.[section]?.[key] ||
-      '…'
+      previewValue(
+        buildTemplateParamsSafely(message).processed_params?.[section]?.[key]
+      )
   );
 const previewText = message => {
   if (message.kind === 'template') return renderMetaText(message, 'body');
@@ -1579,7 +1651,7 @@ watch(
               {{
                 t('JRC_CAMPAIGNS.BROKER.RESULT_STATUS', {
                   id: latestTest.id,
-                  status: latestTest.provider_status || latestTest.status,
+                  status: testStatus(t, latestTest),
                 })
               }}
               <code
@@ -2894,8 +2966,13 @@ watch(
                     >
                       {{ t('JRC_CAMPAIGNS.META.SYNCED') }}:
                       {{
-                        selectedSendingInboxes[0].template_sync
-                          .last_success_at || '—'
+                        selectedSendingInboxes[0].template_sync.last_success_at
+                          ? new Date(
+                              selectedSendingInboxes[0].template_sync.last_success_at
+                            ).toLocaleString('pt-BR', {
+                              timeZone: 'America/Sao_Paulo',
+                            })
+                          : '—'
                       }}
                       · {{ selectedSendingInboxes[0].template_sync.approved }} /
                       {{ selectedSendingInboxes[0].template_sync.total }}
@@ -2909,6 +2986,7 @@ watch(
                       </span>
                     </p>
                     <MetaTemplateEditor
+                      :columns="excelFields"
                       :inbox-id="selectedInboxIds[0]"
                       :template="templateForMessage(activeMessage)"
                       :model-value="buildTemplateParamsSafely(activeMessage)"
@@ -3094,6 +3172,51 @@ watch(
                       }}
                     </h4>
                     <div
+                      v-if="activeMessage.kind === 'template' && !isEmail"
+                      class="mt-3 space-y-2 text-sm"
+                    >
+                      <label class="block">
+                        {{ t('JRC_CAMPAIGNS.META.CHOOSE') }}
+                        <select
+                          v-model="sampleIndex"
+                          class="mt-1 w-full rounded-lg border border-n-weak bg-n-background p-2"
+                        >
+                          <option
+                            v-for="(person, i) in sampleRows"
+                            :key="person.selection_key || i"
+                            :value="i"
+                          >
+                            {{ person.name }} · {{ person.phone_number }}
+                          </option>
+                        </select>
+                      </label>
+                      <div v-if="eligibleCount > 20" class="flex gap-2">
+                        <input
+                          v-model="sampleSearch"
+                          type="search"
+                          class="min-w-0 flex-1 rounded-lg border border-n-weak p-2"
+                          :placeholder="t('JRC_CAMPAIGNS.META.SEARCH')"
+                          @keydown.enter.prevent="searchSample"
+                        />
+                        <button
+                          type="button"
+                          class="text-n-teal-11"
+                          @click="searchSample"
+                        >
+                          {{ t('JRC_CAMPAIGNS.META.LOOKUP') }}
+                        </button>
+                      </div>
+                      <p class="text-n-slate-11">
+                        {{
+                          t(
+                            sampleRows.length
+                              ? 'JRC_CAMPAIGNS.META.HINT'
+                              : 'JRC_CAMPAIGNS.META.NO_RESULT'
+                          )
+                        }}
+                      </p>
+                    </div>
+                    <div
                       v-if="!isEmail"
                       class="mx-auto mt-4 max-w-sm overflow-hidden rounded-[28px] border-4 border-n-slate-12 bg-n-slate-12 p-1 shadow-lg"
                     >
@@ -3107,7 +3230,11 @@ watch(
                             <span class="i-lucide-user size-4" />
                           </span>
                           <span class="text-sm font-medium">
-                            {{ $t('JRC_CAMPAIGNS.WIZARD.PREVIEW_CLIENT') }}
+                            {{
+                              (activeMessage.kind === 'template' &&
+                                previewContact?.name) ||
+                              $t('JRC_CAMPAIGNS.WIZARD.PREVIEW_CLIENT')
+                            }}
                           </span>
                         </div>
                         <div class="min-h-56 p-4">
@@ -3187,9 +3314,11 @@ watch(
                                   {{
                                     button.url.replace(
                                       /\{\{.*?\}\}/,
-                                      buildTemplateParamsSafely(activeMessage)
-                                        .processed_params?.buttons?.[index]
-                                        ?.parameter || '…'
+                                      previewValue(
+                                        buildTemplateParamsSafely(activeMessage)
+                                          .processed_params?.buttons?.[index]
+                                          ?.parameter
+                                      )
                                     )
                                   }}
                                 </span>

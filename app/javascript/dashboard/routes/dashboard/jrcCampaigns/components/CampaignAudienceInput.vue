@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from 'dashboard/api/jrcCampaigns';
+import { readContacts } from '../excelContacts';
 import { parseContactList } from '../contactListParser';
 
 const props = defineProps({
@@ -13,7 +14,10 @@ const { t } = useI18n();
 const text = ref('');
 const error = ref('');
 const busy = ref(false);
+const excelExample = '{{1}}, {{2}}, {{3}}';
+const excel = ref(null);
 const parsed = computed(() => {
+  if (excel.value) return excel.value;
   try {
     return { entries: parseContactList(text.value), failed: false };
   } catch {
@@ -24,11 +28,21 @@ const loadFile = async event => {
   const file = event.target.files?.[0];
   if (!file) return;
   error.value = '';
-  text.value = '';
   try {
-    text.value = await file.text();
+    excel.value = null;
+    text.value = '';
+    busy.value = true;
+    if (/\.xlsx$/i.test(file.name)) excel.value = await readContacts(file);
+    else text.value = await file.text();
   } catch {
-    error.value = t('JRC_CAMPAIGNS.SANITIZE.FILE_ERROR');
+    error.value = t(
+      /\.xlsx$/i.test(file.name)
+        ? 'JRC_CAMPAIGNS.META.EXCEL_ERROR'
+        : 'JRC_CAMPAIGNS.SANITIZE.FILE_ERROR'
+    );
+  } finally {
+    busy.value = false;
+    event.target.value = '';
   }
 };
 const addList = async () => {
@@ -59,9 +73,12 @@ const addList = async () => {
   >
     <label v-if="mode === 'csv'" class="block text-sm text-n-slate-12">
       {{ t('JRC_CAMPAIGNS.SANITIZE.CSV') }}
+      <span class="block text-sm font-normal">
+        {{ t('JRC_CAMPAIGNS.META.EXCEL_HELP', { example: excelExample }) }}
+      </span>
       <input
         type="file"
-        accept=".csv,text/csv"
+        accept=".xlsx,.csv,text/csv"
         :disabled="busy"
         class="mt-2 block w-full text-sm"
         @change="loadFile"
@@ -76,6 +93,9 @@ const addList = async () => {
         class="mt-2 w-full rounded-lg border border-n-weak bg-n-background p-3 font-mono text-sm"
       />
     </label>
+    <p v-if="excel?.skipped.length" class="text-sm text-n-ruby-11" role="alert">
+      {{ t('JRC_CAMPAIGNS.META.SKIPPED', { rows: excel.skipped.join(', ') }) }}
+    </p>
     <p
       v-if="parsed.failed || error"
       role="alert"

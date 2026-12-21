@@ -1,6 +1,6 @@
 class JrcCampaigns::TestMessageService
   CampaignContext = Data.define(:account)
-  RecipientContext = Data.define(:campaign, :contact, :name, :phone_number, :email)
+  RecipientContext = Data.define(:campaign, :contact, :name, :phone_number, :email, :metadata)
 
   def initialize(account:, user:, inbox_id:, step:, delivery_channel: 'whatsapp', phone_number: nil, email: nil,
                  idempotency_key: nil, operator_confirmed: false)
@@ -91,7 +91,8 @@ class JrcCampaigns::TestMessageService
       contact: nil,
       name: user.name,
       phone_number: phone_number,
-      email: email
+      email: email,
+      metadata: { 'excel_variables' => step[:excel_variables] }
     )
     @renderer ||= JrcCampaigns::TemplateRenderer.new(recipient: recipient, inbox: inbox)
   end

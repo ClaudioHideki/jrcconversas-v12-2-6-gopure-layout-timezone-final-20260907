@@ -30,6 +30,7 @@ class JrcCampaigns::TemplateRenderer
     email = recipient.respond_to?(:email) ? recipient.email : contact&.email
     {
       'nome' => recipient.name.to_s,
+      'planilha' => recipient.respond_to?(:metadata) ? recipient.metadata.to_h['excel_variables'] : nil,
       'telefone' => recipient.phone_number.to_s,
       'email' => email.to_s,
       'contact' => {
