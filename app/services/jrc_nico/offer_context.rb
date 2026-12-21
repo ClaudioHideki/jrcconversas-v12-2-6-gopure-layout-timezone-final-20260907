@@ -108,10 +108,23 @@ class JrcNico::OfferContext
   def unanswered?
     messages = conversation.messages
     return false if messages.where('id > ?', message.id).exists?(message_type: %i[incoming outgoing])
-    return false if messages.exists?(["additional_attributes ->> 'offer_handoff' = 'true' AND created_at >= ?", recipient.sent_at])
+    return false if human_handling?(messages)
 
     messages.where(message_type: :outgoing, private: false, sender_type: 'User')
             .where('created_at >= ?', recipient.sent_at).none?
+  end
+
+  def human_handling?(messages)
+    handoff = messages.where("additional_attributes ->> 'offer_handoff' = 'true' AND created_at >= ?", recipient.sent_at)
+                      .reorder(id: :desc).first
+    return false unless handoff
+    return true if handoff.additional_attributes['offer_handoff_required']
+    return true if messages.where('id > ?', handoff.id).exists?(message_type: :activity)
+
+    original = messages.find_by(id: handoff.additional_attributes['nico_offer_reply_to'], message_type: :incoming)
+    return true unless original&.content.present? && original.sender == conversation.contact
+
+    JrcNico::OfferDialogue.handoff?(JrcCampaigns::SequenceReply.normalize(original.content))
   end
 
   def available?

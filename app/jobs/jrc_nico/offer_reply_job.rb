@@ -30,6 +30,7 @@ class JrcNico::OfferReplyJob < ApplicationJob
       attributes[:offer_owner] = context.conversation.assignee_id
     else
       attributes[:offer_handoff] = true
+      attributes[:offer_handoff_required] = true
       post(context, 'NICO · Dúvida da campanha aguardando atendimento humano.', attributes, true)
       body = 'Vou deixar sua mensagem com a equipe para que uma pessoa possa ajudar.'
     end

@@ -139,7 +139,34 @@ RSpec.describe JrcNico::OfferReplyJob, type: :request do
       ask('Qual a quantia que preciso pagar?')
       expect(outgoing.last.content).to include('52,25')
       ask('Pode me dar outro endereço?')
-      expect(outgoing.last.content).to include('equipe')
+      expect(outgoing.last.content).to include('Pode me contar')
+    end
+  end
+
+  it 'keeps simple questions in the campaign without handing off' do
+    ask('Oi, tudo bem?')
+    ask('Quem é vc?', nil)
+    ask('Quais produtos temos?', nil)
+    ask('E a cor?', nil)
+    ask('Quanto custa?', nil)
+    ask('Obrigado!', nil)
+    expected = [
+      include('Oi!'), include('NICO'), include('Teste'), include('Pode me contar'), include('52,25'), include('agradeço')
+    ]
+    expect(outgoing.reorder(id: :asc).pluck(:content)).to match(expected)
+    expect(chat.messages.where(private: true)).to be_empty
+  end
+
+  it 'does not promise health outcomes' do
+    ask('Isso cura?')
+    expect(outgoing.last.content).to include('profissional de saúde')
+  end
+
+  ['Quero falar com um atendente', 'Não veio meu copo'].each do |request|
+    it "respects an explicit escalation for #{request}" do
+      ask(request)
+      ask('Quanto custa?')
+      expect(outgoing.pluck(:content)).to contain_exactly(include('equipe'))
     end
   end
 
@@ -165,6 +192,29 @@ RSpec.describe JrcNico::OfferReplyJob, type: :request do
       click = old.messages.create!(account: account, inbox: inbox, sender: contact, content: 'Quero ser avisado', message_type: :incoming)
       sequence.responses.create!(account: account, offer_index: 0, campaign_id: campaign.id, phone: phone, message_id: click.id, kind: 'interest')
       old.update!(status: :resolved)
+    end
+
+    def legacy_handoff(question)
+      source = chat.messages.create!(account: account, inbox: inbox, sender: contact, content: question, message_type: :incoming)
+      chat.messages.create!(account: account, inbox: inbox, message_type: :outgoing, content: 'Equipe',
+                            additional_attributes: { offer_handoff: true, nico_offer_reply_to: source.id, sequence_id: sequence.id })
+    end
+
+    it 'resumes after an old unnecessary handoff on a new question' do
+      legacy_handoff('Quem é você?')
+      ask('Quais produtos vocês têm?', nil)
+      expect(outgoing.last.content).to include('Teste')
+    end
+
+    it 'respects human intervention even after an unnecessary handoff' do
+      legacy_handoff('Quem é você?')
+      chat.messages.create!(account: account, inbox: inbox, sender: admin, content: 'Olá', message_type: :outgoing)
+      expect { ask('Quanto custa?', nil) }.not_to change(outgoing, :count)
+    end
+
+    it 'keeps a previous explicit request for an agent' do
+      legacy_handoff('Quero falar com uma pessoa')
+      expect { ask('Quanto custa?', nil) }.not_to change(outgoing, :count)
     end
 
     it 'answers beyond two hours until closing and never extends the offer' do

@@ -16,9 +16,11 @@ class JrcNico::OfferAnswer
 
   def topic
     text = JrcCampaigns::SequenceReply.normalize(context.message.content)
-    return if text.blank? || text.length > 350 || ESCALATE.match?(text)
+    dialogue = JrcNico::OfferDialogue.topic(text)
+    return dialogue if dialogue
+    return 'clarify' if text.blank? || text.length > 350 || ESCALATE.match?(text)
 
-    matching_topic(simplify(text))
+    matching_topic(simplify(text)) || 'clarify'
   end
 
   def matching_topic(text)
@@ -30,13 +32,19 @@ class JrcNico::OfferAnswer
   end
 
   def render(topic)
-    return unless TOPICS.include?(topic) || topic == 'summary'
+    return if topic == 'handoff'
 
+    JrcNico::OfferDialogue::REPLIES[topic] || commercial_answer(topic) || JrcNico::OfferDialogue::REPLIES.fetch('clarify')
+  end
+
+  def commercial_answer(topic)
     product = offer.fetch('product')
     start = instant('start')
     finish = instant('end')
     now = Time.current
     return "A oferta de #{product} terminou em #{finish.strftime('%d/%m às %H:%M')} (Brasília)." if now >= finish
+
+    return "Nesta Oferta Relâmpago temos #{product}. Quer saber o preço ou o horário?" if topic == 'products'
 
     info = detail(topic, now >= start)
     return if info.blank? || (topic != 'link' && info.match?(%r{https?://}i))
@@ -102,7 +110,7 @@ class JrcNico::OfferAnswer
   def classification_context
     {
       objective: "Classifique apenas perguntas sobre #{offer['product']}. Responda só com price (preço), time (horário), " \
-                 'link (comprar), benefit (brinde) ou human (outro produto, dúvida ambígua, saúde ou outro assunto).',
+                 'link (comprar), benefit (brinde) ou clarify (outro produto, dúvida ambígua ou outro assunto).',
       company: context.message.account.name, authorized_actions: [], completed_actions: [], conversation: [],
       knowledge: [], products: [], modules: {}, pending_requests: [], continuation: false,
       timezone: 'America/Sao_Paulo', today: Time.current.iso8601
