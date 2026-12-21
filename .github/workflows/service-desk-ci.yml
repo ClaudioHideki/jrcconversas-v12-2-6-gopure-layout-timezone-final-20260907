@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: gopure-service-desk-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   frontend:
@@ -22,27 +22,34 @@ jobs:
       NODE_ENV: test
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
-      - uses: actions/checkout@v4
+      - name: CI1 actions/checkout@v4
+        uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - name: CI2 pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4
+      - name: CI3 actions/setup-node@v4
+        uses: actions/setup-node@v4
         with:
           node-version: 24.13.0
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Lint frontend do incremento
+      - name: CI4 Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: CI5 Lint frontend do incremento
         shell: bash
         run: |
           mapfile -d '' files < <(git diff --name-only -z f5f4ac0f36bcd5f745b6b01613ff30c3a9e587ae HEAD -- 'app/**/*.js' 'app/**/*.vue')
           pnpm exec eslint "${files[@]}"
-      - name: Contratos do Service Desk
+      - name: CI6 Contratos do Service Desk
         run: node --test test/jrc_service_desk/*.test.mjs
-      - name: Interface completa, portal e anexos autenticados
+      - name: CI7 Interface completa, portal e anexos autenticados
         run: pnpm exec vitest run --config vitest.serviceDesk.config.ts
-      - name: Compilacao completa
+      - name: CI8 Compilacao completa
         run: pnpm exec vite build --mode test
-      - uses: actions/upload-artifact@v4
+      - name: CI9 actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4
         with:
           name: service-desk-test-assets
           path: public/vite-test/
@@ -84,17 +91,23 @@ jobs:
         image: redis:7.4.0-alpine
         ports: ['6379:6379']
     steps:
-      - uses: actions/checkout@v4
-      - name: Dependencias de imagem
+      - name: CI10 actions/checkout@v4
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: CI11 Dependencias de imagem
         run: sudo apt-get update -qq && sudo apt-get install -y libvips-dev imagemagick
-      - uses: ruby/setup-ruby@v1
+      - name: CI12 ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@v1
         with:
           bundler-cache: true
-      - uses: actions/download-artifact@v4
+      - name: CI13 actions/download-artifact@v4
+        uses: actions/download-artifact@v4
         with:
           name: service-desk-test-assets
           path: public/vite-test/
-      - name: Lint dos adaptadores refatorados
+      - name: CI14 Lint dos adaptadores refatorados
         run: >-
           bundle exec rubocop
           app/controllers/dashboard_controller.rb
@@ -117,23 +130,23 @@ jobs:
           app/jobs/jrc_service_desk/automatic_membership_job.rb
           app/models/concerns/jrc_service_desk/automatic_account_user_access.rb
           app/models/concerns/jrc_service_desk/automatic_confirmed_user_access.rb
-      - name: Aplicar migrations em banco sintetico
+      - name: CI15 Aplicar migrations em banco sintetico
         id: migrations
         run: bundle exec rails db:migrate
-      - name: Servicos, modelos e politicas do modulo
+      - name: CI16 Servicos, modelos e politicas do modulo
         run: >-
           bundle exec ruby scripts/nico-specs.rb
           spec/models/jrc_service_desk spec/policies/jrc_service_desk
           spec/services/jrc_service_desk spec/serializers/jrc_service_desk
           spec/services/jrc_relationship/survey* spec/services/jrc_relationship/automatic_service_desk_surveys*
           --exclude-pattern '**/{closure_revision_concurrency_spec,integrated_assignment_concurrency_spec,automatic_membership_service_concurrency_spec}.rb'
-      - name: Banco separado das requisicoes e adaptadores
+      - name: CI17 Banco separado das requisicoes e adaptadores
         id: request_schema
         if: ${{ !cancelled() && steps.migrations.outcome == 'success' }}
         env:
           POSTGRES_DATABASE: jrc_rel_sd_r2_concurrency_test
         run: bundle exec rails db:create db:schema:load
-      - name: Requisicoes, jobs e dependencias compartilhadas
+      - name: CI18 Requisicoes, jobs e dependencias compartilhadas
         if: ${{ !cancelled() && steps.request_schema.outcome == 'success' }}
         env:
           POSTGRES_DATABASE: jrc_rel_sd_r2_concurrency_test
@@ -150,7 +163,7 @@ jobs:
           spec/enterprise/models/custom_role_spec.rb
           spec/enterprise/controllers/api/v1/accounts/custom_roles_controller_spec.rb
           spec/models/account_user_spec.rb spec/models/user_spec.rb
-      - name: Carregamento Rails
+      - name: CI19 Carregamento Rails
         if: ${{ !cancelled() && steps.migrations.outcome == 'success' }}
         run: bundle exec rails zeitwerk:check
 
@@ -184,26 +197,31 @@ jobs:
         image: redis:7.4.0-alpine
         ports: ['6379:6379']
     steps:
-      - uses: actions/checkout@v4
-      - name: Dependencias de imagem
+      - name: CI20 actions/checkout@v4
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: CI21 Dependencias de imagem
         run: sudo apt-get update -qq && sudo apt-get install -y libvips-dev imagemagick
-      - uses: ruby/setup-ruby@v1
+      - name: CI22 ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@v1
         with:
           bundler-cache: true
-      - name: Estrutura sintetica isolada
+      - name: CI23 Estrutura sintetica isolada
         run: bundle exec rails db:schema:load
-      - name: Concorrencia com conexoes PostgreSQL independentes
+      - name: CI24 Concorrencia com conexoes PostgreSQL independentes
         run: >-
           bundle exec ruby scripts/nico-specs.rb
           spec/services/jrc_service_desk/shared_requesters_concurrency_spec.rb
           spec/services/jrc_service_desk/closure_revision_concurrency_spec.rb
           spec/services/jrc_service_desk/integrated_assignment_concurrency_spec.rb
           spec/services/jrc_service_desk/automatic_membership_service_concurrency_spec.rb
-      - name: Banco separado dos gates NICO
+      - name: CI25 Banco separado dos gates NICO
         env:
           POSTGRES_DATABASE: jrc_nico_broker_candidate_test
         run: bundle exec rails db:create db:schema:load
-      - name: NICO preservado no job compartilhado
+      - name: CI26 NICO preservado no job compartilhado
         env:
           POSTGRES_DATABASE: jrc_nico_broker_candidate_test
           JRC_NICO_GATE_CONCURRENCY: '1'

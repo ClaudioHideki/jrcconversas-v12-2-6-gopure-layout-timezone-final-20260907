@@ -1,0 +1,121 @@
+name: GoPure - Construir componente
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        required: true
+      component:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+      receipt:
+        type: string
+        required: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: claudiohideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907
+  RECEIPT: ${{ inputs.receipt }}
+  TAG: ${{ inputs.tag }}
+  COMPONENT: ${{ inputs.component }}
+  TRIGGERED_BY: ${{ github.triggering_actor }}
+  IMAGE: ghcr.io/claudiohideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907:${{ inputs.tag }}
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: ${{ inputs.component == 'app' && 'pgvector/pgvector:pg16' || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: qa-only
+          POSTGRES_DB: gopure_image_smoke
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: ${{ inputs.component == 'app' && 'redis:7-alpine' || '' }}
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: node .github/release/gate.mjs verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: ruby/setup-ruby@v1
+        if: inputs.component == 'app'
+      - uses: docker/setup-buildx-action@v3
+      - name: Gerar metadados da imagem
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ inputs.tag }}
+            type=sha,format=long,prefix=${{ inputs.component }}-sha-
+
+      - name: Construir imagem candidata
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ inputs.component == 'app' && './docker/Dockerfile' || './docker/nico-runtime.Dockerfile' }}
+          platforms: linux/amd64
+          build-args: |
+            NODE_OPTIONS=--max-old-space-size=6144 --openssl-legacy-provider
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=gopure-${{ inputs.component }}
+          cache-to: type=gha,scope=gopure-${{ inputs.component }},mode=max
+      - name: Smoke Rails e Sidekiq
+        if: inputs.component == 'app'
+        run: bash scripts/qa/campaigns/image_smoke.sh "$IMAGE"
+      - name: Smoke NICO Runtime
+        if: inputs.component == 'runtime'
+        run: bash .github/release/runtime-smoke.sh "$IMAGE"
+      - name: Entrar no GHCR
+        if: inputs.publish
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ${{ inputs.publish && 'Publicar e conferir digest' || 'Verificar candidata sem publicar' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          node .github/release/gate.mjs verify
+          node .github/release/registry.mjs ${{ inputs.publish && 'push' || 'dry' }}
+
+      - name: Exportar candidata sem publicar
+        if: ${{ !inputs.publish }}
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ inputs.tag }}
+        run: |
+          mkdir -p candidate
+          docker image inspect --format '{{.Id}}' "$IMAGE" > candidate/image-id.txt
+          docker image inspect --format '{{json .Config.Labels}}' "$IMAGE" > candidate/image-labels.json
+          docker save "$IMAGE" | zstd -T2 -3 -o candidate/image.tar.zst
+          sha256sum candidate/image.tar.zst > candidate/SHA256SUMS
+          cat candidate/image-id.txt candidate/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          printf 'Commit: %s\nImagem local: %s\nPublicação GHCR: não executada\n' "$GITHUB_SHA" "$IMAGE" > candidate/README.txt
+      - name: Guardar candidata de homologação
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gopure-${{ inputs.component }}-candidate-${{ github.sha }}
+          path: candidate/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error

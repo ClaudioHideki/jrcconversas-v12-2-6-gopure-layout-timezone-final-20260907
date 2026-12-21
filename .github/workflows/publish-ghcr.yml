@@ -1,75 +1,117 @@
-name: Publicar imagem JRC Conversas no GHCR
-
+name: GoPure - Publicar imagens verificadas
+run-name: GHCR verified / ${{ inputs.publish && 'publish' || 'candidate' }} / ${{ inputs.image_tag }}
 on:
   workflow_dispatch:
     inputs:
+      publish:
+        type: boolean
+        description: Publicar no GHCR após validação
+        default: false
       image_tag:
-        description: Tag da imagem Docker
+        type: string
+        description: Tag nova e exclusiva
         required: true
-        default: 4.16.2-jrc-v12.2.6-gopure-20260907
-  push:
-    tags:
-      - 'v*'
+      component:
+        type: choice
+        options: [auto, app, runtime, both]
+        default: auto
+        description: Componente solicitado (alterações compartilhadas exigem ambos)
 
 permissions:
   contents: read
-  packages: write
+  actions: read
+
+concurrency:
+  group: gopure-release-${{ inputs.publish && 'ghcr' || github.ref }}
+  cancel-in-progress: false
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: claudiohideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907
+  TAG: ${{ inputs.image_tag }}
+  TRIGGERED_BY: ${{ github.triggering_actor }}
 
 jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
-
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.check.outputs.matrix }}
+      missing: ${{ steps.check.outputs.missing }}
     steps:
-      - name: Baixar o c�digo
-        uses: actions/checkout@v4
-
-      - name: Definir a tag da imagem
-        id: image
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.image_tag }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
-          fi
-
-          TAG="$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9._-')"
-
-          if [ -z "$TAG" ]; then
-            echo "Tag inv�lida." >&2
-            exit 1
-          fi
-
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Imagem: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG"
-
-      - name: Preparar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Entrar no GHCR
-        uses: docker/login-action@v3
+      - uses: actions/checkout@v4
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - run: node --test .github/release/gate.test.mjs
+      - id: check
+        run: node .github/release/gate.mjs plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPONENT: ${{ inputs.component }}
 
-      - name: Construir e publicar
-        uses: docker/build-push-action@v6
+  dispatch:
+    needs: plan
+    if: needs.plan.outputs.missing != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
         with:
-          context: .
-          file: ./docker/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.image.outputs.tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:v12.2.6
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: false
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: node .github/release/gate.mjs dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISSING: ${{ needs.plan.outputs.missing }}
 
+  verify:
+    needs: [plan, dispatch]
+    if: always() && !cancelled() && needs.plan.result == 'success' && (needs.dispatch.result == 'success' || (needs.dispatch.result == 'skipped' && needs.plan.outputs.missing == ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      receipt: ${{ steps.check.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: check
+        run: node .github/release/gate.mjs wait
+        env:
+          GH_TOKEN: ${{ github.token }}
 
+  candidate:
+    needs: [plan, verify]
+    if: always() && !cancelled() && needs.verify.result == 'success' && needs.verify.outputs.receipt != '' && !inputs.publish
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    uses: ./.github/workflows/release-image.yml
+    with:
+      publish: false
+      component: ${{ matrix.component }}
+      tag: ${{ matrix.tag }}
+      receipt: ${{ needs.verify.outputs.receipt }}
 
+  publish:
+    needs: [plan, verify]
+    if: always() && !cancelled() && needs.verify.result == 'success' && needs.verify.outputs.receipt != '' && inputs.publish
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    uses: ./.github/workflows/release-image.yml
+    with:
+      publish: true
+      component: ${{ matrix.component }}
+      tag: ${{ matrix.tag }}
+      receipt: ${{ needs.verify.outputs.receipt }}

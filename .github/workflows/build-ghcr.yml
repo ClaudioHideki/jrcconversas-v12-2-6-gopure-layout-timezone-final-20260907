@@ -2,19 +2,13 @@ name: GoPure - Integração Lab
 
 concurrency:
   group: gopure-campanhas-evolution-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 on:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publicar a imagem candidata após validação
-        type: boolean
-        default: false
-      image_tag:
-        description: Tag nova; com publish=false gera artefato de homologação sem GHCR
-        type: string
-        default: ''
+
+permissions:
+  contents: read
 
 env:
   REGISTRY: ghcr.io
@@ -51,35 +45,35 @@ jobs:
         image: redis:7.4.0-alpine
         ports: ['6379:6379']
     steps:
-      - uses: actions/checkout@v4
-      - name: Validar tag de publicação
-        if: inputs.publish || inputs.image_tag != ''
-        env:
-          IMAGE_TAG: ${{ inputs.image_tag }}
-        run: |
-          [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo 'Informe uma tag Docker válida.'; exit 1; }
-          [[ "$IMAGE_TAG" != 'gopure-campanhas-evolution-20261020-r5' ]] || { echo 'A tag r5 pertence à versão anterior.'; exit 1; }
-      - name: Instalar bibliotecas do sistema
+      - name: CI1 actions/checkout@v4
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: CI2 Instalar bibliotecas do sistema
         run: sudo apt-get update -qq && sudo apt-get install -y libvips-dev imagemagick
-      - uses: ruby/setup-ruby@v1
+      - name: CI3 ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@v1
         with:
           bundler-cache: true
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - name: CI4 pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4
+      - name: CI5 actions/setup-node@v4
+        uses: actions/setup-node@v4
         with:
           node-version: 24.13.0
           cache: pnpm
-      - name: Instalar frontend
+      - name: CI6 Instalar frontend
         run: pnpm install --frozen-lockfile
-      - name: Compilar frontend do checkpoint
+      - name: CI7 Compilar frontend do checkpoint
         run: pnpm exec vite build --mode test
-      - name: Testes isolados adicionais do comercial
+      - name: CI8 Testes isolados adicionais do comercial
         run: |
           ruby scripts/qa/commercial/input_test.rb
           node --test scripts/qa/commercial/frontend_helpers_test.mjs
-      - name: Preparar banco exclusivo de CI
+      - name: CI9 Preparar banco exclusivo de CI
         run: bundle exec rails db:migrate
-      - name: Testar backend e permissoes
+      - name: CI10 Testar backend e permissoes
         run: >-
           bundle exec ruby scripts/nico-specs.rb
           spec/jobs/jrc_nico spec/requests/jrc_nico*
@@ -113,23 +107,23 @@ jobs:
           spec/controllers/api/v1/accounts/canned_responses_controller_spec.rb
           spec/requests/api/v1/accounts/canned_replies_workflow_spec.rb
           spec/services/canned_responses
-      - name: Testar janela WhatsApp de 24 horas e templates
+      - name: CI11 Testar janela WhatsApp de 24 horas e templates
         run: |
           ruby scripts/qa/whatsapp24h/services_test.rb
           node --test scripts/qa/whatsapp24h/frontend_test.mjs
-      - name: Testar rotas e permissões do CRM
+      - name: CI12 Testar rotas e permissões do CRM
         run: node --experimental-vm-modules --test tests/router/crm-routing.test.cjs
-      - name: Testar interfaces CRM e NICO
+      - name: CI13 Testar interfaces CRM e NICO
         run: pnpm exec vitest run --config vitest.commercial.config.ts
-      - name: Testar versões, reenvio e ações de propostas
+      - name: CI14 Testar versões, reenvio e ações de propostas
         run: >-
           pnpm exec vitest run
           app/javascript/dashboard/routes/dashboard/crm/views/proposals/spec
           app/javascript/dashboard/api/crm/spec/proposals.spec.js
           --maxWorkers=1 --minWorkers=1
-      - name: Testar compositor nativo e envio simplificado de propostas
+      - name: CI15 Testar compositor nativo e envio simplificado de propostas
         run: pnpm exec vitest run --config vitest.proposalCompose.config.ts --maxWorkers=1 --minWorkers=1
-      - name: Testar indicadores, pedidos, anexos e áudio
+      - name: CI16 Testar indicadores, pedidos, anexos e áudio
         run: >-
           pnpm exec vitest run
           app/javascript/dashboard/routes/dashboard/crm/views/orders/spec
@@ -141,11 +135,11 @@ jobs:
           app/javascript/dashboard/routes/dashboard/crm/components/kanban/specs/DealsFunnelKanban.spec.js
           app/javascript/dashboard/routes/dashboard/crm/views/spec/CommercialViews.spec.js
           --maxWorkers=1 --minWorkers=1
-      - name: Testar respostas rápidas, anexos e recuperação
+      - name: CI17 Testar respostas rápidas, anexos e recuperação
         run: >-
           pnpm exec vitest run --config vitest.quickReplies.config.ts
           --maxWorkers=1 --minWorkers=1
-      - name: Testar criação oficial e Cadastro Mestre
+      - name: CI18 Testar criação oficial e Cadastro Mestre
         run: >-
           pnpm exec vitest run
           app/javascript/dashboard/routes/dashboard/crm/helpers/spec
@@ -155,118 +149,15 @@ jobs:
           app/javascript/dashboard/components-next/sidebar/specs/sections.spec.js
           app/javascript/dashboard/components-next/sidebar/specs/ServiceDeskNavigation.spec.js
           --maxWorkers=1 --minWorkers=1
-      - name: Testar campanhas, isolamento Meta/Evolution e confirmação
+      - name: CI19 Testar campanhas, isolamento Meta/Evolution e confirmação
         run: pnpm exec vitest run --config vitest.campaigns.config.ts
-      - name: Testar interfaces e projeções de Projetos
+      - name: CI20 Testar interfaces e projeções de Projetos
         run: |
           node test/jrc_operations/project_task_board_test.mjs
           node test/jrc_operations/project_planning_projection_test.mjs
           pnpm exec vitest run --config vitest.projects.config.ts
-      - name: Verificar inicializacao Rails e Sidekiq
+      - name: CI21 Verificar inicializacao Rails e Sidekiq
         run: bundle exec rails runner 'require "sidekiq"; Rails.application.eager_load!; abort "missing job" unless JrcCampaigns::DispatchStepJob < ApplicationJob; puts "Rails and Sidekiq loaded"'
-      - name: Compilar e testar runtime
+      - name: CI22 Compilar e testar runtime
         working-directory: services/nico-runtime
         run: npm ci --include=dev && npm run build && npm test
-  build-and-push:
-    needs: validate
-    if: inputs.publish || inputs.image_tag != ''
-    name: ${{ inputs.publish && 'Publicar' || 'Gerar candidata' }} ${{ matrix.component }}
-    runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: qa-only
-          POSTGRES_DB: gopure_image_smoke
-        ports: ['5432:5432']
-        options: --health-cmd="pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports: ['6379:6379']
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - component: app
-            dockerfile: ./docker/Dockerfile
-
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Baixar codigo
-        uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Entrar no GHCR
-        if: inputs.publish
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Gerar metadados da imagem
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          flavor: latest=false
-          tags: |
-            type=raw,value=${{ inputs.image_tag }}
-            type=sha,format=long,prefix=${{ matrix.component }}-sha-
-
-      - name: Construir imagem candidata
-        id: build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64
-          build-args: |
-            NODE_OPTIONS=--max-old-space-size=6144 --openssl-legacy-provider
-          push: false
-          load: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=gopure-${{ matrix.component }}
-          cache-to: type=gha,scope=gopure-${{ matrix.component }},mode=max
-      - name: Testar Rails e Sidekiq na imagem final
-        env:
-          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ inputs.image_tag }}
-        run: bash scripts/qa/campaigns/image_smoke.sh "$IMAGE"
-      - name: Publicar somente a imagem testada
-        if: inputs.publish
-        env:
-          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ inputs.image_tag }}
-          TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          while IFS= read -r tag; do docker push "$tag"; done <<< "$TAGS"
-          docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Exportar candidata sem publicar
-        if: ${{ !inputs.publish }}
-        env:
-          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ inputs.image_tag }}
-        run: |
-          mkdir -p candidate
-          docker image inspect --format '{{.Id}}' "$IMAGE" > candidate/image-id.txt
-          docker image inspect --format '{{json .Config.Labels}}' "$IMAGE" > candidate/image-labels.json
-          docker save "$IMAGE" | zstd -T2 -3 -o candidate/image.tar.zst
-          sha256sum candidate/image.tar.zst > candidate/SHA256SUMS
-          cat candidate/image-id.txt candidate/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
-          printf 'Commit: %s\nImagem local: %s\nPublicação GHCR: não executada\n' "$GITHUB_SHA" "$IMAGE" > candidate/README.txt
-      - name: Guardar candidata de homologação
-        if: ${{ !inputs.publish }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: jrc-campanhas-candidate-${{ github.sha }}
-          path: candidate/
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: error
