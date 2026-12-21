@@ -40,35 +40,19 @@ class JrcCampaigns::AudienceResolver
     eligible = resolved.filter_map do |entry|
       normalized = normalized_entry(entry)
       destination = normalized.destination(campaign.delivery_channel)
-      if destination.blank?
-        counters[:without_destination_count] += 1
-        rejections << rejection_json(entry, normalized, campaign.email? ? 'E-mail inválido.' : 'Telefone inválido.')
+      code, reason = rejection(entry, destination)
+      if code
+        counters[code] += 1
+        rejections << rejection_json(entry, normalized, reason)
         next
-      end
-      if campaign.whatsapp? && blacklisted_phones.include?(destination)
-        counters[:blacklisted_count] += 1
-        rejections << rejection_json(entry, normalized, 'Destinatário na blacklist.')
-        next
-      end
-      if entry.contact&.blocked?
-        counters[:blocked_count] += 1
-        rejections << rejection_json(entry, normalized, 'Contato bloqueado.')
-        next
-      end
-
-      if campaign.whatsapp?
-        policy = JrcCampaigns::EligibilityPolicy.new(account: account, phone_number: destination, contact: entry.contact,
-                                                     purpose: 'whatsapp_campaigns')
-        reason = policy.rejection_reason
-        if reason
-          counters[reason == 'Telefone inválido.' ? :without_destination_count : :without_consent_count] += 1
-          rejections << rejection_json(entry, normalized, reason)
-          next
-        end
       end
 
       normalized
     end
+    preview_result(resolved, eligible, counters, rejections)
+  end
+
+  def preview_result(resolved, eligible, counters, rejections)
     selectable_entries = eligible.uniq { |entry| entry.destination(campaign.delivery_channel) }
     selected_entries = selectable_entries.select { |entry| selected_by_user?(entry) }
 
@@ -84,10 +68,29 @@ class JrcCampaigns::AudienceResolver
       blocked_count: counters[:blocked_count],
       without_consent_count: counters[:without_consent_count],
       duplicate_count: eligible.size - selectable_entries.size,
-      rejections: rejections,
-      selectable_entries: selectable_entries,
-      entries: selected_entries
+      rejections: rejections, selectable_entries: selectable_entries, entries: selected_entries
     }
+  end
+
+  def rejection(entry, destination)
+    return [:without_destination_count, destination_error] if destination.blank?
+    return [:blacklisted_count, 'Destinatário na blacklist.'] if campaign.whatsapp? && blacklisted_phones.include?(destination)
+    return [:blocked_count, 'Contato bloqueado.'] if entry.contact&.blocked?
+
+    whatsapp_rejection(entry, destination) if campaign.whatsapp?
+  end
+
+  def destination_error
+    campaign.email? ? 'E-mail inválido.' : 'Telefone inválido.'
+  end
+
+  def whatsapp_rejection(entry, destination)
+    policy = JrcCampaigns::EligibilityPolicy.new(account: account, phone_number: destination, contact: entry.contact,
+                                                 purpose: 'whatsapp_campaigns')
+    reason = policy.rejection_reason
+    return unless reason
+
+    [reason == 'Telefone inválido.' ? :without_destination_count : :without_consent_count, reason]
   end
 
   def rejection_json(entry, normalized, reason)
@@ -104,7 +107,7 @@ class JrcCampaigns::AudienceResolver
   end
 
   def recipient_selection_keys
-    @recipient_selection_keys ||= Array(campaign.audience_config['recipient_selection_keys']).compact_blank.map(&:to_s).to_set
+    @recipient_selection_keys ||= Array(campaign.audience_config['recipient_selection_keys']).compact_blank.to_set(&:to_s)
   end
 
   def normalized_entry(entry)
@@ -151,13 +154,18 @@ class JrcCampaigns::AudienceResolver
   end
 
   def inbox_contacts
+    ids = source_inbox_ids
+    return account.contacts.none if ids.empty?
+
+    account.contacts.joins(:contact_inboxes).where(contact_inboxes: { inbox_id: ids })
+  end
+
+  def source_inbox_ids
     ids = Array(campaign.audience_config['inbox_ids']).compact_blank.map(&:to_i)
     legacy_inbox_id = campaign.audience_config['inbox_id']
     ids << legacy_inbox_id.to_i if ids.empty? && legacy_inbox_id.present?
     ids << campaign.inbox_id if ids.empty? && campaign.inbox_id.present?
-    return account.contacts.none if ids.empty?
-
-    account.contacts.joins(:contact_inboxes).where(contact_inboxes: { inbox_id: ids })
+    ids
   end
 
   def crm_contacts
@@ -175,7 +183,7 @@ class JrcCampaigns::AudienceResolver
     list = account.jrc_campaign_sanitized_lists.find_by(id: list_id)
     return [] unless list
 
-    list.entries.find_each.map do |entry|
+    list_rows(list).find_each.map do |entry|
       Entry.new(
         contact: nil,
         name: entry.name,
@@ -185,6 +193,13 @@ class JrcCampaigns::AudienceResolver
         metadata: { sanitized_entry_id: entry.id, sanitized_list_id: list.id, excel_variables: excel_variables(entry) }.compact
       )
     end
+  end
+
+  def list_rows(list)
+    return list.entries unless campaign.sequence_stage? && campaign.metadata['phase'] != 'invite'
+
+    sequence = JrcCampaigns::Sequence.find_by!(account: account, id: campaign.metadata.fetch('sequence_id'))
+    list.entries.where(normalized_phone: sequence.interested(campaign.metadata.fetch('offer_index')).select(:phone))
   end
 
   def excel_variables(entry)

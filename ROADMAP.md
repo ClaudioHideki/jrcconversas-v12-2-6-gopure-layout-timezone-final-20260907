@@ -85,3 +85,7 @@ Automatizar a inscrição na unidade autorizada para novos usuários confirmados
 ## Consolidação 2026-12-17 — Service Desk publicado Lab2
 
 Atualização seletiva de Visão Geral/SLA, auditoria das demais telas e acesso automático preservado. [ADR 0021](docs/adr/0021-service-desk-paridade-lab2.md). Validações finais e publicação em andamento, sem deploy.
+
+## Sequências de campanhas
+
+Implementação local do [calendário de ofertas e respostas automáticas](docs/adr/0022-sequencias-de-campanhas.md). A homologação com uma caixa real e a publicação permanecem fora desta etapa.

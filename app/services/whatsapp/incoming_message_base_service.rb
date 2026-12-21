@@ -2,6 +2,8 @@
 # https://docs.360dialog.com/whatsapp-api/whatsapp-api/media
 # https://developers.facebook.com/docs/whatsapp/api/media/
 class Whatsapp::IncomingMessageBaseService
+  include Whatsapp::IncomingCampaignStatus
+
   include ::Whatsapp::IncomingMessageServiceHelpers
   include ::Whatsapp::IncomingMessageIdentifierHelper
 
@@ -38,43 +40,17 @@ class Whatsapp::IncomingMessageBaseService
 
     set_contact
     return unless @contact
-    return if @contact.blocked? && !outgoing_echo
+    return if blocked_incoming?
 
     ActiveRecord::Base.transaction do
       set_conversation
       create_messages
     end
-    return if outgoing_echo
-
-    JrcCampaigns::ReplyTrackerService.call(contact: @contact, inbox: @inbox, conversation: @conversation)
+    track_campaign_reply unless outgoing_echo
   end
 
-  def process_statuses
-    @processed_params[:statuses].each do |status|
-      JrcCampaigns::MetaStatusService.record(inbox: inbox, external_id: status[:id], status: status[:status],
-                                             errors: status[:errors], timestamp: status[:timestamp])
-      next unless find_message_by_source_id(status[:id])
-
-      update_whatsapp_identifiers_from_status(status)
-      update_message_with_status(@message, status)
-    rescue ArgumentError => e
-      Rails.logger.warn("[WHATSAPP_STATUS] inbox_id=#{inbox.id} error_class=#{e.class}")
-    end
-  end
-
-  def update_message_with_status(message, status)
-    ranks = { 'sent' => 0, 'delivered' => 1, 'read' => 2 }
-    next_status = status[:status].to_s
-    return unless %w[sent delivered read failed].include?(next_status)
-    return if (message.read? || message.delivered?) && next_status == 'failed'
-    return if ranks.key?(next_status) && ranks.key?(message.status) && ranks[next_status] < ranks[message.status]
-
-    message.status = status[:status]
-    if status[:status] == 'failed' && status[:errors].present?
-      error = status[:errors]&.first
-      message.external_error = "#{error[:code]}: #{error[:title]}"
-    end
-    message.save!
+  def blocked_incoming?
+    @contact.blocked? && !outgoing_echo
   end
 
   def create_messages

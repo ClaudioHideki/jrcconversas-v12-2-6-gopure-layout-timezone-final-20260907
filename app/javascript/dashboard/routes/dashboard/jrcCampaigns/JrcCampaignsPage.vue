@@ -6,6 +6,7 @@ import { useAlert } from 'dashboard/composables';
 import CampaignWizard from './components/CampaignWizard.vue';
 import CampaignReport from './components/CampaignReport.vue';
 import CampaignPerformanceChart from './components/CampaignPerformanceChart.vue';
+import SequencePanel from './components/SequencePanel.vue';
 import SanitizedLists from './components/SanitizedLists.vue';
 import BlacklistPanel from './components/BlacklistPanel.vue';
 import CampaignApproval from './components/CampaignApproval.vue';
@@ -50,6 +51,11 @@ const tabs = computed(() => [
     key: 'dispatches',
     label: t('JRC_CAMPAIGNS.TABS.DISPATCHES'),
     icon: 'i-lucide-send',
+  },
+  {
+    key: 'sequences',
+    label: t('JRC_CAMPAIGNS.SEQUENCE.title'),
+    icon: 'i-lucide-calendar-range',
   },
   {
     key: 'sanitize',
@@ -836,6 +842,14 @@ onMounted(fetchData);
         </section>
       </template>
 
+      <SequencePanel
+        v-else-if="activeTab === 'sequences'"
+        :metadata="metadata"
+        @changed="fetchData"
+        @review="reviewCampaign = $event"
+        @report="reportCampaign = $event"
+        @launch="runAction($event, 'launch')"
+      />
       <SanitizedLists
         v-else-if="activeTab === 'sanitize'"
         :lists="metadata.sanitized_lists"
@@ -1144,7 +1158,11 @@ onMounted(fetchData);
     <CampaignApproval
       v-if="reviewCampaign"
       :campaign="reviewCampaign"
-      @close="reviewCampaign = null"
+      @close="
+        if (reviewCampaign.sequence_id || activeTab === 'sequences')
+          fetchData();
+        reviewCampaign = null;
+      "
       @approved="
         reviewCampaign = null;
         fetchData();

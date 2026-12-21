@@ -7,6 +7,7 @@ class JrcCampaigns::CampaignSerializer
     campaign.as_json(only: scalar_fields).merge(
       campaign_inboxes: campaign.campaign_inboxes.sort_by(&:position).map { |link| inbox_json(link) },
       steps: campaign.steps.map { |step| step_json(step) },
+      sequence_id: campaign.metadata.to_h['sequence_id'],
       approval_valid: campaign.approval_valid?,
       latest_execution: execution_json(campaign.latest_execution)
     )
@@ -36,8 +37,8 @@ class JrcCampaigns::CampaignSerializer
   end
 
   def step_json(step)
-    step.as_json(only: [:id, :position, :kind, :subject, :body, :media_url, :file_name, :media_asset_id, :template_name, :template_namespace, :template_language,
-                        :template_params, :inbox_overrides, :delay_after_seconds, :only_if_no_reply, :follow_up_after_hours])
+    step.as_json(only: [:id, :position, :kind, :subject, :body, :media_url, :file_name, :media_asset_id, :template_name, :template_namespace,
+                        :template_language, :template_params, :inbox_overrides, :delay_after_seconds, :only_if_no_reply, :follow_up_after_hours])
   end
 
   def execution_json(execution)

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_12_09_220000) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_21_000000) do
   # These extensions should be enabled to support this database
   enable_extension "pg_stat_statements"
   enable_extension "pg_trgm"
@@ -1610,6 +1610,22 @@ ActiveRecord::Schema[7.1].define(version: 2026_12_09_220000) do
     t.index ["inbox_id"], name: "index_jrc_campaign_recipients_on_inbox_id"
   end
 
+  create_table "jrc_campaign_responses", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "sequence_id", null: false
+    t.integer "offer_index", null: false
+    t.bigint "campaign_id"
+    t.bigint "message_id", null: false
+    t.string "phone", null: false
+    t.string "kind", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "message_id"], name: "index_jrc_campaign_responses_on_account_id_and_message_id", unique: true
+    t.index ["account_id", "phone"], name: "jrc_unique_promo_stop", unique: true, where: "((kind)::text = 'stop'::text)"
+    t.index ["account_id"], name: "index_jrc_campaign_responses_on_account_id"
+    t.index ["sequence_id", "offer_index", "phone", "kind"], name: "jrc_unique_offer_response", unique: true
+  end
+
   create_table "jrc_campaign_sanitized_entries", force: :cascade do |t|
     t.bigint "sanitized_list_id", null: false
     t.string "name"
@@ -1637,6 +1653,19 @@ ActiveRecord::Schema[7.1].define(version: 2026_12_09_220000) do
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_jrc_campaign_sanitized_lists_on_account_id"
     t.index ["created_by_id"], name: "index_jrc_campaign_sanitized_lists_on_created_by_id"
+  end
+
+  create_table "jrc_campaign_sequences", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "inbox_id", null: false
+    t.bigint "list_id", null: false
+    t.string "name", null: false
+    t.jsonb "settings", default: {}, null: false
+    t.jsonb "offers", default: [], null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "name"], name: "index_jrc_campaign_sequences_on_account_id_and_name", unique: true
+    t.index ["account_id"], name: "index_jrc_campaign_sequences_on_account_id"
   end
 
   create_table "jrc_campaign_status_events", force: :cascade do |t|
@@ -6512,9 +6541,11 @@ ActiveRecord::Schema[7.1].define(version: 2026_12_09_220000) do
   add_foreign_key "jrc_campaign_recipients", "inboxes"
   add_foreign_key "jrc_campaign_recipients", "jrc_campaign_executions", column: "execution_id"
   add_foreign_key "jrc_campaign_recipients", "jrc_campaigns", column: "campaign_id"
+  add_foreign_key "jrc_campaign_responses", "accounts", on_delete: :cascade
   add_foreign_key "jrc_campaign_sanitized_entries", "jrc_campaign_sanitized_lists", column: "sanitized_list_id"
   add_foreign_key "jrc_campaign_sanitized_lists", "accounts"
   add_foreign_key "jrc_campaign_sanitized_lists", "users", column: "created_by_id"
+  add_foreign_key "jrc_campaign_sequences", "accounts", on_delete: :cascade
   add_foreign_key "jrc_campaign_status_events", "inboxes"
   add_foreign_key "jrc_campaign_steps", "jrc_campaign_media_assets", column: "media_asset_id", on_delete: :nullify
   add_foreign_key "jrc_campaign_steps", "jrc_campaigns", column: "campaign_id"

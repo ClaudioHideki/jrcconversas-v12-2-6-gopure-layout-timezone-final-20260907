@@ -7,6 +7,23 @@ class JrcCampaignsAPI extends ApiClient {
     super('jrc_campaigns/campaigns', { accountScoped: true });
   }
 
+  sequences() {
+    return axios.get(`${super.baseUrl()}/jrc_campaigns/sequences`);
+  }
+
+  createSequence(sequence) {
+    return axios.post(`${super.baseUrl()}/jrc_campaigns/sequences`, {
+      sequence,
+    });
+  }
+
+  completeOffer(id, index, offer) {
+    return axios.post(
+      `${super.baseUrl()}/jrc_campaigns/sequences/${id}/complete`,
+      { index, offer }
+    );
+  }
+
   launch(id) {
     return axios.post(`${this.url}/${id}/launch`);
   }

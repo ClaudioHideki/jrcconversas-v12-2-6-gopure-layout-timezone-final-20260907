@@ -1,19 +1,12 @@
 class JrcCampaigns::ReplyTrackerService
-  def self.call(contact:, inbox:, conversation:)
+  def self.call(contact:, inbox:, conversation:, exact_recipient: nil)
     scope = JrcCampaigns::Recipient.where(inbox: inbox)
                                    .where.not(sent_at: nil)
                                    .where(replied_at: nil)
-    recipient = matching_recipient(scope, contact)
+    recipient = exact_recipient ? scope.find_by(id: exact_recipient.id) : matching_recipient(scope, contact)
     return false unless recipient
 
-    recipient.update!(
-      status: 'replied',
-      replied_at: Time.current,
-      conversation: conversation,
-      contact: recipient.contact || contact
-    )
-    recipient.execution.refresh_counters!
-    recipient.campaign.refresh_counters!
+    mark_replied(recipient, contact, conversation)
     apply_on_reply_actions(recipient)
     JrcCampaigns::EventLogger.call(
       campaign: recipient.campaign,
@@ -53,6 +46,22 @@ class JrcCampaigns::ReplyTrackerService
     stage = recipient.campaign.account.jrc_crm_stages.find_by(id: config[:on_reply_stage_id])
     return unless stage
 
+    move_deals(recipient, contact, stage)
+  end
+  private_class_method :apply_on_reply_actions
+
+  def self.mark_replied(recipient, contact, conversation)
+    recipient.update!(
+      status: 'replied',
+      replied_at: Time.current,
+      conversation: conversation,
+      contact: recipient.contact || contact
+    )
+    recipient.execution.refresh_counters!
+    recipient.campaign.refresh_counters!
+  end
+
+  def self.move_deals(recipient, contact, stage)
     source_stage_ids = Array(recipient.campaign.audience_config['stage_ids']).map(&:to_i)
     deals = recipient.campaign.account.jrc_crm_deals.where(status: 'open')
     deals = deals.where(stage_id: source_stage_ids) if source_stage_ids.any?
@@ -61,5 +70,5 @@ class JrcCampaigns::ReplyTrackerService
       JrcCrm::DealPipelineService.new(deal: deal, stage: stage, actor: nil).call
     end
   end
-  private_class_method :apply_on_reply_actions
+  private_class_method :move_deals, :mark_replied
 end

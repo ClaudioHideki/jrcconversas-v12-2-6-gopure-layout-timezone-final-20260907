@@ -1,8 +1,8 @@
 require 'digest'
 
 class JrcCampaigns::ApprovalService
-  CONFIGURATION_FIELDS = %w[delivery_channel name inbox_id trigger_type scheduled_at audience_type audience_config message_body rotation_mode delay_min_seconds
-                            delay_max_seconds sending_window conversation_mode recurrence_config follow_up_config].freeze
+  CONFIGURATION_FIELDS = %w[delivery_channel name inbox_id trigger_type scheduled_at audience_type audience_config message_body rotation_mode
+                            delay_min_seconds delay_max_seconds sending_window conversation_mode recurrence_config follow_up_config].freeze
 
   def initialize(campaign)
     @campaign = campaign
@@ -14,17 +14,9 @@ class JrcCampaigns::ApprovalService
       campaign.ensure_sender_compatibility!
       @include_meta_definitions = true
       validate_templates!
-      entries = JrcCampaigns::AudienceResolver.new(campaign).entries
-      reject!(JrcCampaigns::AudienceConfirmation::MESSAGE) unless JrcCampaigns::AudienceConfirmation.new(campaign).valid_entries?(entries)
-      validate_excel_fields!(entries)
-      snapshot = {
-        'configuration' => configuration,
-        'recipients' => entries.map do |entry|
-          { 'contact_id' => entry.contact&.id, 'name' => entry.name, 'phone_number' => entry.phone_number,
-            'email' => entry.email, 'destination' => entry.destination(campaign.delivery_channel),
-            'source' => entry.source, 'metadata' => entry.metadata }
-        end
-      }
+      entries = review_entries
+      validate_entries!(entries)
+      snapshot = review_data(entries)
       unless JrcCampaigns::AudienceConfirmation.new(campaign).valid_snapshot?(snapshot['recipients'])
         reject!(JrcCampaigns::AudienceConfirmation::MESSAGE)
       end
@@ -42,6 +34,8 @@ class JrcCampaigns::ApprovalService
         reject!('A revisão está desatualizada. Revise novamente antes de aprovar.')
       end
 
+      check_sequence_time!
+
       campaign.update!(approved_by: user, approved_at: Time.current, approval_expires_at: 48.hours.from_now, approved_digest: campaign.review_digest)
     end
   end
@@ -52,6 +46,7 @@ class JrcCampaigns::ApprovalService
   end
 
   def ensure_valid!
+    reject!('A janela da oferta terminou.') if campaign.sequence_expired?
     campaign.ensure_sender_compatibility!
     reject!('A campanha exige aprovação humana válida. Revise e aprove novamente; a validade é de 48 horas.') unless valid?
   end
@@ -59,6 +54,23 @@ class JrcCampaigns::ApprovalService
   private
 
   attr_reader :campaign
+
+  def review_entries
+    JrcCampaigns::AudienceResolver.new(campaign).entries
+  end
+
+  def review_sequence!(entries)
+    check_sequence_time!
+    reject!('Ainda não há destinatários aptos para esta etapa.') if entries.empty?
+    campaign.estimated_recipients = entries.size
+  end
+
+  def check_sequence_time!
+    return unless campaign.sequence_stage?
+
+    reject!('A janela desta etapa terminou.') if campaign.sequence_expired?
+    reject!('Aprove nas 48 horas anteriores à etapa.') if campaign.scheduled_at >= 48.hours.from_now
+  end
 
   def current_review?
     snapshot = campaign.review_snapshot
@@ -73,23 +85,9 @@ class JrcCampaigns::ApprovalService
       'steps' => campaign.steps.order(:position, :id).map { |step| step.as_json.except('created_at', 'updated_at') },
       'inboxes' => campaign.campaign_inboxes.order(:position, :id).map { |link| link.as_json.except('created_at', 'updated_at') }
     )
-    connectors = campaign.evolution_connectors
-    result['evolution_connectors'] = connectors.map(&:public_configuration) if connectors.any?
-    brokers = campaign.broker_connectors
-    if brokers.any?
-      result['broker_connectors'] = brokers.map do |connector|
-        connector.public_configuration.merge('identity_revision' => connector.transport(campaign.created_by).fetch('identityRevision'))
-      end
-    end
-    if @include_meta_definitions || campaign.review_snapshot.to_h.dig('configuration', 'meta_templates')
-      result['meta_templates'] = campaign.sending_inbox_links.filter_map do |link|
-        next unless link.inbox.channel.is_a?(Channel::Whatsapp)
-
-        { 'inbox_id' => link.inbox.id, 'definitions' => campaign.steps.select { |step| step.kind == 'template' }.map do |step|
-          JrcCampaigns::TemplateConfiguration.new(inbox: link.inbox, step: step.attributes).validate!
-        end }
-      end
-    end
+    result['sequence'] = campaign.metadata if campaign.sequence_stage?
+    add_connectors(result)
+    add_templates(result)
     result
   end
 
@@ -128,5 +126,45 @@ class JrcCampaigns::ApprovalService
   def reject!(message)
     campaign.errors.add(:base, message)
     raise ActiveRecord::RecordInvalid, campaign
+  end
+
+  def review_data(entries)
+    {
+      'configuration' => configuration,
+      'recipients' => entries.map do |entry|
+        { 'contact_id' => entry.contact&.id, 'name' => entry.name, 'phone_number' => entry.phone_number,
+          'email' => entry.email, 'destination' => entry.destination(campaign.delivery_channel),
+          'source' => entry.source, 'metadata' => entry.metadata }
+      end
+    }
+  end
+
+  def add_connectors(result)
+    connectors = campaign.evolution_connectors
+    result['evolution_connectors'] = connectors.map(&:public_configuration) if connectors.any?
+    brokers = campaign.broker_connectors
+    return unless brokers.any?
+
+    result['broker_connectors'] = brokers.map do |connector|
+      connector.public_configuration.merge('identity_revision' => connector.transport(campaign.created_by).fetch('identityRevision'))
+    end
+  end
+
+  def add_templates(result)
+    return unless @include_meta_definitions || campaign.review_snapshot.to_h.dig('configuration', 'meta_templates')
+
+    result['meta_templates'] = campaign.sending_inbox_links.filter_map do |link|
+      next unless link.inbox.channel.is_a?(Channel::Whatsapp)
+
+      { 'inbox_id' => link.inbox.id, 'definitions' => campaign.steps.select { |step| step.kind == 'template' }.map do |step|
+        JrcCampaigns::TemplateConfiguration.new(inbox: link.inbox, step: step.attributes).validate!
+      end }
+    end
+  end
+
+  def validate_entries!(entries)
+    reject!(JrcCampaigns::AudienceConfirmation::MESSAGE) unless JrcCampaigns::AudienceConfirmation.new(campaign).valid_entries?(entries)
+    review_sequence!(entries) if campaign.sequence_stage?
+    validate_excel_fields!(entries)
   end
 end

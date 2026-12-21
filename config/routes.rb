@@ -597,6 +597,9 @@ Rails.application.routes.draw do
               post :sync_templates
             end
             resources :blacklists, only: [:index, :create, :destroy]
+            resources :sequences, only: [:index, :create] do
+              post :complete, on: :member
+            end
             resources :sanitized_lists, only: [:index, :show, :create, :destroy]
             resources :media_assets, only: :create
             resources :campaigns do

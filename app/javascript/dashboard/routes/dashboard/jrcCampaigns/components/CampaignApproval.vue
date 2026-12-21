@@ -15,7 +15,9 @@ const errorMessage = ref('');
 const audienceMatches = computed(() => {
   if (!review.value) return false;
   const count = review.value.review_snapshot?.recipients?.length;
-  const expected = props.campaign.estimated_recipients;
+  const expected = props.campaign.sequence_id
+    ? undefined
+    : props.campaign.estimated_recipients;
   const confirmation = review.value.audience_config?.selection_confirmation;
   return (
     count > 0 &&

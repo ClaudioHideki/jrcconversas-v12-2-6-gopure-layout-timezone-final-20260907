@@ -94,6 +94,7 @@ describe('campaign page preserves the saved draft through review and launch', ()
     expect(wrapper.vm.activeTab).toBe('dispatches');
     expect(wrapper.vm.tabs.map(tab => tab.key)).toEqual([
       'dispatches',
+      'sequences',
       'sanitize',
       'blacklist',
       'reports',

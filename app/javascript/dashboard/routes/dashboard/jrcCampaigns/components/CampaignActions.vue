@@ -131,6 +131,7 @@ const moveFocus = event => {
           {{ t('JRC_CAMPAIGNS.CANCEL') }}
         </button>
         <button
+          v-if="!campaign.sequence_id"
           type="button"
           :disabled="!['draft', 'scheduled'].includes(campaign.status)"
           :title="t('JRC_CAMPAIGNS.EDIT')"
@@ -156,6 +157,7 @@ const moveFocus = event => {
           {{ t('JRC_CAMPAIGNS.REPORT') }}
         </button>
         <button
+          v-if="!campaign.sequence_id"
           type="button"
           :title="t('JRC_CAMPAIGNS.DUPLICATE')"
           @click="
@@ -168,6 +170,7 @@ const moveFocus = event => {
         </button>
         <div class="my-1 border-t border-n-weak" />
         <button
+          v-if="!campaign.sequence_id"
           type="button"
           class="text-n-ruby-11"
           :disabled="

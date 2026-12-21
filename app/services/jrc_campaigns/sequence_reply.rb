@@ -1,0 +1,104 @@
+class JrcCampaigns::SequenceReply
+  STOP = /\A(?:parar promocoes|parar|sair|cancelar promocoes|stop|nao quero (?:mais receber|receber mais)(?: promocoes| mensagens)?)\z/
+
+  def self.normalize(value)
+    I18n.transliterate(value.to_s).downcase.gsub(/[[:punct:]]/, ' ').squish
+  end
+
+  def initialize(message, payload)
+    @message = message
+    @payload = payload
+  end
+
+  def perform
+    return unless incoming?
+
+    text = normalized_text
+    stop = STOP.match?(text)
+    return unless stop || text == 'quero ser avisado'
+
+    return unless account.feature_enabled?('jrc_campaigns')
+
+    recipient = origin(sender_phones, stop)
+    track(recipient, recipient.phone_number, stop) if recipient
+  end
+
+  private
+
+  attr_reader :message, :payload
+
+  delegate :account, to: :message
+
+  def incoming?
+    message&.persisted? && message.incoming?
+  end
+
+  def normalized_text
+    self.class.normalize(payload.dig(:button, :text) || payload.dig(:interactive, :button_reply, :title) || payload.dig(:text, :body))
+  end
+
+  def sender_phones
+    phone = JrcCampaigns::PhoneNormalizer.call(payload[:from])
+    numbers = JrcCampaigns::Response.phone_forms(phone)
+    source = JrcCampaigns::PhoneNormalizer.call(message.conversation.contact_inbox.source_id)
+    numbers.include?(source) ? numbers : []
+  end
+
+  def track(recipient, phone, stop)
+    meta = recipient.campaign.metadata
+    sequence = JrcCampaigns::Sequence.find_by!(account: account, id: meta.fetch('sequence_id'))
+    index = meta.fetch('offer_index')
+    return unless stop || meta['phase'] == 'invite'
+
+    account.with_lock do
+      record(sequence, recipient, index, phone, stop)
+    end
+    JrcCampaigns::ReplyTrackerService.call(
+      contact: message.conversation.contact, inbox: message.inbox, conversation: message.conversation, exact_recipient: recipient
+    )
+    true
+  end
+
+  def origin(phone, stop)
+    scope = JrcCampaigns::Recipient.where(inbox: message.inbox, phone_number: phone,
+                                          campaign: account.jrc_campaigns.where("metadata ->> 'sequence_id' IS NOT NULL"))
+    reference = payload.dig(:context, :id)
+    if reference.present?
+      delivery = JrcCampaigns::Delivery.where(inbox: message.inbox, recipient: scope, external_id: reference).where.not(sent_at: nil).first
+      return delivery.recipient if delivery
+    end
+    scope.where.not(sent_at: nil).order(sent_at: :desc).first if stop
+  end
+
+  def record(sequence, recipient, index, phone, stop)
+    return if JrcCampaigns::Response.stopped?(account, phone)
+
+    reply = stop ? withdraw(phone) : register(sequence, index, phone)
+    return unless reply
+
+    sequence.responses.create!(account: account, offer_index: index, campaign_id: recipient.campaign_id, phone: phone,
+                               message_id: message.id, kind: stop ? 'stop' : 'interest')
+    message.conversation.messages.create!(account: account, inbox: message.inbox, message_type: :outgoing, content: reply,
+                                          additional_attributes: { sequence_id: sequence.id })
+  end
+
+  def withdraw(phone)
+    account.jrc_campaign_blacklists.find_or_create_by!(phone_number: phone) do |row|
+      row.source = 'sequence'
+      row.reason = 'Parar promoções'
+    end
+    'Tudo certo! Você saiu da lista de promoções da GoPure.'
+  end
+
+  def register(sequence, index, phone)
+    return if sequence.responses.exists?(offer_index: index, phone: phone, kind: 'interest')
+    return if JrcCampaigns::EligibilityPolicy.new(account: account, phone_number: phone).rejection_reason
+
+    opening = sequence.campaigns.find_by!("metadata ->> 'offer_index' = ? AND metadata ->> 'phase' = 'open'", index.to_s)
+    return if opening.scheduled_at <= Time.current || opening.canceled?
+
+    offer = sequence.offers.fetch(index)
+    date = Date.iso8601(offer.fetch('date')).strftime('%d/%m')
+    "Interesse registrado! 💚 #{offer['product']} em #{date}, às #{offer['start']} (Brasília). #{sequence.settings['benefit']}".strip
+  end
+end
