@@ -48,7 +48,7 @@ function edit(source) {
           list_id: source.list_id,
           inbox_id: source.inbox_id,
           offers: source.offers,
-          settings: source.settings,
+          settings: { ...source.settings, nico: false },
         })
       )
     : {
@@ -60,6 +60,7 @@ function edit(source) {
           time: '08:00',
           minutes: 10,
           benefit: tr('defaultBenefit'),
+          nico: false,
           invite: {},
           open: {},
           last: {},
@@ -117,6 +118,12 @@ async function perform(task, fallback = 'failed') {
   } finally {
     busy.value = false;
   }
+}
+function toggleNico(row) {
+  perform(async () => {
+    const { data } = await API.setSequenceNico(row.id, !row.settings.nico);
+    rows.value = rows.value.map(item => (item.id === row.id ? data : item));
+  });
 }
 function upload(event, phase) {
   const file = event.target.files[0];
@@ -331,6 +338,15 @@ onMounted(refresh);
           {{ tr('benefit') }}
           <input v-model.trim="draft.settings.benefit" maxlength="400" />
         </label>
+        <label class="flex items-center gap-2">
+          <input
+            v-model="draft.settings.nico"
+            type="checkbox"
+            class="!w-auto"
+          />
+          {{ tr('nico') }}
+        </label>
+        <p>{{ tr('nicoHelp') }}</p>
       </div>
       <footer class="flex justify-end gap-3">
         <button @click="draft = null">{{ tr('cancel') }}</button>
@@ -356,6 +372,16 @@ onMounted(refresh);
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3>{{ row.name }}</h3>
           <button @click="edit(row)">{{ tr('copy') }}</button>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <span>{{ tr(row.settings.nico ? 'nicoOn' : 'nicoOff') }}</span>
+          <button
+            :disabled="busy"
+            :title="tr('nicoHelp')"
+            @click="toggleNico(row)"
+          >
+            {{ tr(row.settings.nico ? 'nicoStop' : 'nicoStart') }}
+          </button>
         </div>
         <details>
           <summary>{{ tr('stops') }} · {{ row.stops.length }}</summary>

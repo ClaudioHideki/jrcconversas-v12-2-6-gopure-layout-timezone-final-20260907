@@ -11,6 +11,15 @@ class JrcCampaignsAPI extends ApiClient {
     return axios.get(`${super.baseUrl()}/jrc_campaigns/sequences`);
   }
 
+  setSequenceNico(id, enabled) {
+    return axios.patch(
+      `${super.baseUrl()}/jrc_campaigns/sequences/${id}/nico`,
+      {
+        enabled,
+      }
+    );
+  }
+
   createSequence(sequence) {
     return axios.post(`${super.baseUrl()}/jrc_campaigns/sequences`, {
       sequence,

@@ -1,0 +1,156 @@
+require 'rails_helper'
+
+RSpec.describe JrcNico::OfferReplyJob, type: :request do
+  let(:account) { create(:account, custom_attributes: { 'nico_enabled' => true }) }
+  let(:admin) { create(:user, account: account, role: :administrator) }
+  let(:inbox) do
+    create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false).inbox
+  end
+  let(:phone) { '+5511999990001' }
+  let(:contact) { create(:contact, account: account, phone_number: phone) }
+  let(:link) { create(:contact_inbox, contact: contact, inbox: inbox, source_id: phone.delete_prefix('+')) }
+  let(:chat) { create(:conversation, account: account, contact: contact, contact_inbox: link, inbox: inbox, status: :open) }
+  let(:list) { account.jrc_campaign_sanitized_lists.create!(name: 'teste') }
+  let(:offer) do
+    { 'date' => Date.tomorrow.iso8601, 'start' => '20:00', 'end' => '21:00',
+      'product' => 'Teste', 'price' => 'R$ 52,25', 'url' => 'https://example.org/teste?x=1' }
+  end
+  let(:sequence) do
+    JrcCampaigns::Sequence.create!(account: account, inbox: inbox, list: list, name: 'teste',
+                                   settings: { 'nico' => true, 'benefit' => 'Um copo por pedido.' }, offers: [offer])
+  end
+  let(:campaign) do
+    account.jrc_campaigns.create!(name: 'teste', created_by: admin, inbox: inbox, delivery_channel: 'whatsapp',
+                                  metadata: { 'sequence_id' => sequence.id, 'offer_index' => 0, 'phase' => 'invite',
+                                              'expires_at' => 2.days.from_now.iso8601 })
+  end
+  let(:recipient) do
+    run = campaign.executions.create!(run_number: 1, status: 'running', started_at: Time.current)
+    run.recipients.create!(campaign: campaign, inbox: inbox, phone_number: phone, destination: phone, status: 'sent', sent_at: Time.current)
+  end
+  let(:outgoing) { chat.messages.outgoing.where(private: false) }
+
+  before do
+    account.enable_features('jrc_campaigns')
+    account.save!
+    step = campaign.steps.create!(kind: 'template', position: 0, template_name: 'invite', template_language: 'pt_BR')
+    recipient.deliveries.create!(step: step, inbox: inbox, status: 'sent', sent_at: Time.current, external_id: 'wamid.test')
+  end
+
+  def ask(text, reference = 'wamid.test', from: phone)
+    message = chat.messages.create!(account: account, inbox: inbox, sender: contact, content: text, message_type: :incoming)
+    payload = { from: from, type: 'text', context: { id: reference }, text: { body: text } }
+    perform_enqueued_jobs(only: described_class) { JrcCampaigns::SequenceReply.new(message, payload).perform }
+    message
+  end
+
+  it 'only accepts an authenticated campaign reply and deduplicates retries' do
+    ask('Qual o preço?', nil)
+    ask('Qual o preço?', 'unknown')
+    ask('Qual o preço?', from: '+5511999990002')
+    expect(outgoing.count).to eq(0)
+    message = ask('Qual o preço?')
+    described_class.perform_now(message.id, recipient.id, message.created_at.to_i, chat.assignee_id)
+    expect(outgoing.pluck(:content)).to contain_exactly(include('R$ 52,25'))
+  end
+
+  it 'continues only for two hours and never shares a link early' do
+    ask('Me manda o link')
+    expect(outgoing.last.content).not_to include('https')
+    ask('Tem copo?', nil)
+    expect(outgoing.last.content).to include('Um copo')
+    travel 121.minutes do
+      ask('Quanto custa?', nil)
+      expect(outgoing.count).to eq(2)
+    end
+  end
+
+  it 'uses the Brasilia window and withholds the link at closing' do
+    start = JrcCampaigns::SequenceBuilder::ZONE.parse("#{offer['date']} 20:00")
+    travel_to(start) { ask('Quero comprar') }
+    expect(outgoing.last.content).to include(offer['url'])
+    travel_to(start + 1.hour) { ask('Quero comprar') }
+    expect(outgoing.last.content).to include('terminou')
+  end
+
+  it 'preserves the opt-out and does not answer blocked recipients' do
+    ask('Parar promoções.')
+    ask('Quanto custa?')
+    expect(outgoing.pluck(:content)).to contain_exactly(include('saiu'))
+  end
+
+  it 'leaves human conversations alone' do
+    chat.messages.create!(account: account, inbox: inbox, sender: admin, content: 'Atendimento', message_type: :outgoing)
+    ask('Quanto custa?')
+    expect(outgoing.count).to eq(1)
+  end
+
+  it 'leaves a private note for a human instead of improvising' do
+    ask('O link não abre')
+    expect(chat.messages.where(private: true).last.content).to include('atendimento humano')
+    expect(outgoing.last.content).to include('equipe')
+    ask('Quanto custa?')
+    expect(outgoing.count).to eq(1)
+  end
+
+  it 'ignores a reply to a different message even within a follow-up window' do
+    ask('Que horas começa?')
+    ask('Me manda o link', 'wamid.unrelated')
+    expect(outgoing.count).to eq(1)
+  end
+
+  it 'rechecks the blacklist before the queued reply' do
+    message = chat.messages.create!(account: account, inbox: inbox, sender: contact, content: 'Qual o preço?', message_type: :incoming)
+    account.jrc_campaign_blacklists.create!(phone_number: phone, source: 'sequence', reason: 'Parar promoções')
+    described_class.perform_now(message.id, recipient.id, message.created_at.to_i, chat.assignee_id)
+    expect(outgoing).to be_empty
+  end
+
+  it 'processes an actual cloud webhook with the right offer and no external requests' do
+    chat
+    item = { from: link.source_id, type: 'text', id: "wamid.#{SecureRandom.hex}", context: { id: 'wamid.test' },
+             text: { body: 'Quanto custa o Teste na promoção? Vou ganhar o copo também?' } }
+    value = { contacts: [{ wa_id: link.source_id, profile: { name: 'Teste' } }], messages: [item] }
+    webhook = { entry: [{ changes: [{ value: value }] }] }.with_indifferent_access
+    perform_enqueued_jobs(only: described_class) do
+      Whatsapp::IncomingMessageWhatsappCloudService.new(inbox: inbox, params: webhook).perform
+    end
+    expect(outgoing.pluck(:content)).to contain_exactly(include('R$ 52,25', 'Um copo'))
+  end
+
+  it 'keeps interest confirmation separate and allows the next unquoted question' do
+    campaign.dup.tap do |opening|
+      opening.metadata = campaign.metadata.merge('phase' => 'open')
+      opening.scheduled_at = 1.day.from_now
+      opening.save!
+    end
+    ask('Quero ser avisado.')
+    expect(outgoing.pluck(:content)).to contain_exactly(include('Interesse registrado'))
+    ask('Que horas começa?', nil)
+    expect(outgoing.last.content).to include('20:00')
+  end
+
+  it 'uses the provider only for classification and ignores generated URLs' do
+    account.update!(custom_attributes: account.custom_attributes.merge('nico_customer_delegation_enabled' => true))
+    allow(JrcNico::OperationalInference).to receive(:call).and_return(
+      { 'mode' => 'provider', 'reply' => 'price' }, { 'mode' => 'provider', 'reply' => 'https://example.invalid' }
+    )
+    with_modified_env(NICO_MODE: 'provider') do
+      ask('Qual a quantia que preciso pagar?')
+      expect(outgoing.last.content).to include('52,25')
+      ask('Pode me dar outro endereço?')
+      expect(outgoing.last.content).to include('equipe')
+    end
+  end
+
+  it 'lets only an administrator enable or disable assistance' do
+    path = "/api/v1/accounts/#{account.id}/jrc_campaigns/sequences/#{sequence.id}/nico"
+    agent = create(:user, account: account, role: :agent)
+    patch path, params: { enabled: false }, headers: agent.create_new_auth_token, as: :json
+    expect(response).to have_http_status(:forbidden)
+    patch path, params: { enabled: false }, headers: admin.create_new_auth_token, as: :json
+    expect(response).to have_http_status(:ok)
+    ask('Quanto custa?')
+    expect(outgoing).to be_empty
+  end
+end

@@ -8,6 +8,17 @@ class Api::V1::Accounts::JrcCampaigns::SequencesController < Api::V1::Accounts::
     render json: sequences.order(id: :desc).map { |sequence| serialize(sequence) }
   end
 
+  def nico
+    sequence = sequences.find(params[:id])
+    enabled = params.require(:enabled)
+    raise ArgumentError, 'Escolha ativar ou desativar o NICO.' unless [true, false].include?(enabled)
+
+    sequence.with_lock do
+      sequence.update!(settings: sequence.settings.merge('nico' => enabled))
+    end
+    render json: serialize(sequence)
+  end
+
   def create
     data = params.require(:sequence)
     sequence = sequences.new(name: data.require(:name).strip, inbox: Current.account.inboxes.find(data.require(:inbox_id)),
@@ -30,7 +41,7 @@ class Api::V1::Accounts::JrcCampaigns::SequencesController < Api::V1::Accounts::
 
   def settings_params(data)
     fields = [:name, :language, :asset] + (1..10).map { |i| "v#{i}" }
-    data.require(:settings).permit(:time, :minutes, :benefit, invite: fields, open: fields, last: fields, live: fields).to_h
+    data.require(:settings).permit(:time, :minutes, :benefit, :nico, invite: fields, open: fields, last: fields, live: fields).to_h
   end
 
   def offers_params(data)

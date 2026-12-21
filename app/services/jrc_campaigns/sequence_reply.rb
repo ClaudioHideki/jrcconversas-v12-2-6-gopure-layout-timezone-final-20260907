@@ -15,7 +15,7 @@ class JrcCampaigns::SequenceReply
 
     text = normalized_text
     stop = STOP.match?(text)
-    return unless stop || text == 'quero ser avisado'
+    return offer_question unless stop || text == 'quero ser avisado'
 
     return unless account.feature_enabled?('jrc_campaigns')
 
@@ -31,6 +31,24 @@ class JrcCampaigns::SequenceReply
 
   def incoming?
     message&.persisted? && message.incoming?
+  end
+
+  def offer_question
+    return unless payload[:type] == 'text'
+    return unless account.custom_attributes['nico_enabled'] == true && account.feature_enabled?('jrc_campaigns')
+    return unless message.inbox.channel.try(:provider) == 'whatsapp_cloud' && sender_phones.present?
+
+    route_question(sender_phones)
+    nil
+  rescue StandardError => e
+    Rails.logger.error("NICO campaign routing failed message=#{message.id} error=#{e.class}")
+    nil
+  end
+
+  def route_question(phones)
+    reference = payload.dig(:context, :id)
+    recipient = origin(phones, false) if reference.present?
+    JrcNico::OfferContext.enqueue(message, recipient, phones, reference)
   end
 
   def normalized_text
@@ -78,8 +96,13 @@ class JrcCampaigns::SequenceReply
 
     sequence.responses.create!(account: account, offer_index: index, campaign_id: recipient.campaign_id, phone: phone,
                                message_id: message.id, kind: stop ? 'stop' : 'interest')
+    attributes = { sequence_id: sequence.id }
+    unless stop
+      attributes[:campaign_interest_id] = recipient.id
+      attributes[:offer_owner] = message.conversation.assignee_id
+    end
     message.conversation.messages.create!(account: account, inbox: message.inbox, message_type: :outgoing, content: reply,
-                                          additional_attributes: { sequence_id: sequence.id })
+                                          additional_attributes: attributes)
   end
 
   def withdraw(phone)

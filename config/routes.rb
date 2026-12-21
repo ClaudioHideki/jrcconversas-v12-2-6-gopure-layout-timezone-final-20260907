@@ -598,6 +598,7 @@ Rails.application.routes.draw do
             end
             resources :blacklists, only: [:index, :create, :destroy]
             resources :sequences, only: [:index, :create] do
+              patch :nico, on: :member
               post :complete, on: :member
             end
             resources :sanitized_lists, only: [:index, :show, :create, :destroy]
