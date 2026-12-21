@@ -169,7 +169,7 @@ jobs:
         run: npm ci --include=dev && npm run build && npm test
   build-and-push:
     needs: validate
-    if: inputs.publish || inputs.image_tag != ''
+    if: (inputs.publish || inputs.image_tag != '') && !startsWith(inputs.image_tag, 'gopure-nico-runtime-')
     name: ${{ inputs.publish && 'Publicar' || 'Gerar candidata' }} ${{ matrix.component }}
     runs-on: ubuntu-24.04
     services:
@@ -270,3 +270,56 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
+
+  publish-runtime:
+    needs: validate
+    if: inputs.publish && inputs.image_tag == 'gopure-nico-runtime-20261221-67910126'
+    name: Validar e publicar NICO Runtime
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/claudiohideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907:gopure-nico-runtime-20261221-67910126
+      REV: 679101262183e6a3f93ea3cba045267efa9fed0c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 679101262183e6a3f93ea3cba045267efa9fed0c
+          persist-credentials: false
+      - name: Construir runtime independente
+        run: |
+          test "$(git rev-parse HEAD)" = "$REV"
+          docker build -f docker/nico-runtime.Dockerfile --label org.opencontainers.image.revision="$REV" --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE" .
+      - name: Validar artefato e contrato HTTP com provedor simulado
+        run: |
+          set -eu
+          export NICO_SERVICE_TOKEN="$(openssl rand -hex 32)"
+          docker run -d --name nico-qa --network none -e NICO_MODE=provider -e NICO_SERVICE_TOKEN -e NICO_ALLOWED_ACCOUNTS=2 -e NICO_PGLITE_DATA_DIR=/tmp/db "$IMAGE" node --import ./test/fixtures/provider-preload.mjs dist/server.js
+          docker exec nico-qa test -f dist/provider-config.js
+          docker exec -i nico-qa node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const url = 'http://localhost:3108';
+          for (let i=0; i<60; i++) {
+            if (await fetch(url+'/health').then(r=>r.ok).catch(()=>false)) break;
+            await new Promise(r=>setTimeout(r,1000));
+          }
+          const post = provider => fetch(url+'/v1/operate', {
+            method:'POST',
+            headers:{authorization:'Bearer '+process.env.NICO_SERVICE_TOKEN,'content-type':'application/json'},
+            body:JSON.stringify({request_id:crypto.randomUUID(),account_id:2,kind:'operator',message:'valid_second',history:[],context:{},provider})
+          });
+          const missing = await post(undefined);
+          assert.equal(missing.status,422);
+          assert.equal((await missing.json()).error,'account_ai_not_configured');
+          const valid = await post({api_key:'only-test',model:'gpt-4.1-mini',base_url:'https://api.openai.com/v1'});
+          assert.equal(valid.status,200);
+          assert.equal((await valid.json()).model,'gpt-4.1-mini');
+          JS
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publicar apenas o runtime
+        run: docker push "$IMAGE"
