@@ -2,7 +2,7 @@
   "JRC_CAMPAIGNS": {
     "SEQUENCE": {
       "nico": "Ativar o NICO para dúvidas desta sequência",
-      "nicoHelp": "Atende respostas diretas ao disparo e continuações na mesma conversa por até 2 horas. Usa os dados da oferta e deixa dúvidas sem resposta segura para a equipe. Os botões continuam automáticos.",
+      "nicoHelp": "Atende respostas diretas ao disparo e continuações na mesma conversa por até 2 horas. Quem clicou em Quero ser avisado pode perguntar em outra conversa da mesma caixa até o fim da oferta. Usa os dados da oferta e deixa dúvidas sem resposta segura para a equipe. Os botões continuam automáticos.",
       "nicoOn": "NICO · Atendimento da oferta ativado",
       "nicoOff": "NICO · Desativado",
       "nicoStart": "Ativar NICO nesta sequência",

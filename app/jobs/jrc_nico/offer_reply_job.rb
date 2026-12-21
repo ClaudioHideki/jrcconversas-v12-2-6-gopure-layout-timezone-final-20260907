@@ -26,6 +26,7 @@ class JrcNico::OfferReplyJob < ApplicationJob
     if body.present?
       attributes[:campaign_interest_id] = context.recipient.id
       attributes[:offer_started_at] = context.anchor
+      attributes[:offer_by_interest] = true unless context.anchor
       attributes[:offer_owner] = context.conversation.assignee_id
     else
       attributes[:offer_handoff] = true

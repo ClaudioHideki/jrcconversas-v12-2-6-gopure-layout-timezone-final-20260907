@@ -153,4 +153,59 @@ RSpec.describe JrcNico::OfferReplyJob, type: :request do
     ask('Quanto custa?')
     expect(outgoing).to be_empty
   end
+
+  context 'with a confirmed interest in another conversation' do
+    let(:finish) { JrcCampaigns::SequenceBuilder::ZONE.parse("#{offer['date']} 21:00") }
+
+    before do
+      account.jrc_campaigns.create!(name: 'open', created_by: admin, inbox: inbox, delivery_channel: 'whatsapp',
+                                    scheduled_at: finish - 1.hour,
+                                    metadata: { 'sequence_id' => sequence.id, 'offer_index' => 0, 'phase' => 'open' })
+      old = create(:conversation, account: account, contact: contact, contact_inbox: link, inbox: inbox)
+      click = old.messages.create!(account: account, inbox: inbox, sender: contact, content: 'Quero ser avisado', message_type: :incoming)
+      sequence.responses.create!(account: account, offer_index: 0, campaign_id: campaign.id, phone: phone, message_id: click.id, kind: 'interest')
+      old.update!(status: :resolved)
+    end
+
+    it 'answers beyond two hours until closing and never extends the offer' do
+      travel_to(finish - 2.hours) do
+        ask('Qual o valor do produto?', nil)
+        expect(outgoing.last.content).to include('52,25')
+      end
+      travel_to(finish - 5.minutes) { ask('Me manda o link', nil) }
+      expect(outgoing.last.content).to include(offer['url'])
+      travel_to(finish) { ask('Qual o valor do produto?', nil) }
+      expect(outgoing.count).to eq(2)
+    end
+
+    it 'does not override an unrelated reference or a refusal' do
+      ask('Qual o preço?', 'other')
+      ask('Parar promoções', 'wamid.test')
+      expect { ask('Qual o preço?', nil) }.not_to change(outgoing, :count)
+      expect(outgoing.count).to eq(1)
+    end
+
+    it 'ignores ambiguous interests' do
+      interest = sequence.responses.first
+      second = sequence.dup
+      second.update!(name: 'outra')
+      invite = campaign.dup
+      invite.update!(name: 'convite 2', metadata: campaign.metadata.merge('sequence_id' => second.id))
+      run = invite.executions.create!(run_number: 1, status: 'running', started_at: Time.current)
+      run.recipients.create!(campaign: invite, inbox: inbox, phone_number: phone, destination: phone, status: 'sent', sent_at: Time.current)
+      campaign.dup.update!(name: 'abertura 2', metadata: invite.metadata.merge('phase' => 'open'))
+      click = chat.messages.create!(account: account, inbox: inbox, sender: contact, content: 'Quero ser avisado', message_type: :incoming)
+      interest.dup.update!(sequence: second, campaign_id: invite.id, message_id: click.id)
+      ask('Qual o preço?', nil)
+      expect(outgoing).to be_empty
+    end
+
+    it 'rechecks expiration when processing a queued question' do
+      travel_to(finish - 1.minute)
+      msg = chat.messages.create!(account: account, inbox: inbox, sender: contact, content: 'Quanto custa?', message_type: :incoming)
+      travel_to(finish)
+      described_class.perform_now(msg.id, recipient.id, nil, chat.assignee_id)
+      expect(outgoing).to be_empty
+    end
+  end
 end

@@ -1,20 +1,37 @@
 class JrcNico::OfferContext
   def self.enqueue(message, recipient, phones, reference)
     recipient, anchor = recipient ? [recipient, message.created_at] : follow_up(message, phones, reference)
-    return unless recipient && anchor > 2.hours.ago
+    return unless recipient
     return unless sequence_for(message, recipient)&.settings&.fetch('nico', false) == true
 
-    JrcNico::OfferReplyJob.set(wait: 2.seconds).perform_later(message.id, recipient.id, anchor.to_i, message.conversation.assignee_id)
+    JrcNico::OfferReplyJob.set(wait: 2.seconds).perform_later(message.id, recipient.id, anchor&.to_i, message.conversation.assignee_id)
   end
 
   def self.follow_up(message, phones, reference)
     previous = message.conversation.messages.where(message_type: :outgoing, private: false)
                       .where('id < ? AND created_at >= ?', message.id, 2.hours.ago).reorder(id: :desc).first
-    return unless continuation?(previous, message, reference)
+    if continuation?(previous, message, reference)
+      return linked_reply(message, phones, previous) unless previous.additional_attributes['offer_by_interest']
 
+      return interest_reply(message, previous)
+    end
+    return if reference.present? || previous&.additional_attributes&.key?('campaign_interest_id')
+
+    [JrcNico::OfferInterest.new(message).recipient, nil]
+  end
+
+  def self.interest_reply(message, previous)
+    candidate = JrcNico::OfferInterest.new(message).recipient
+    [candidate, nil] if candidate && candidate.id == previous.additional_attributes['campaign_interest_id']
+  end
+
+  def self.linked_reply(message, phones, previous)
     key = previous.additional_attributes['campaign_interest_id']
     recipient = JrcCampaigns::Recipient.find_by(id: key, inbox: message.inbox, phone_number: phones)
-    [recipient, Time.zone.at(previous.additional_attributes['offer_started_at'] || previous.created_at.to_i)]
+    anchor = Time.zone.at(previous.additional_attributes['offer_started_at'] || previous.created_at.to_i)
+    return [recipient, anchor] if anchor > 2.hours.ago
+
+    interest_reply(message, previous)
   end
 
   def self.continuation?(previous, message, reference)
@@ -62,7 +79,13 @@ class JrcNico::OfferContext
 
   def fresh_message?
     message.incoming? && !message.private? && message.content.present? && message.created_at > 5.minutes.ago &&
-      Time.zone.at(anchor) > 2.hours.ago
+      valid_origin?
+  end
+
+  def valid_origin?
+    return Time.zone.at(anchor) > 2.hours.ago if anchor
+
+    JrcNico::OfferInterest.new(message).recipient == recipient
   end
 
   def allowed_account?
