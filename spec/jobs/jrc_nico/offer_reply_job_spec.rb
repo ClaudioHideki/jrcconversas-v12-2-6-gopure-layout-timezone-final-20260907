@@ -259,6 +259,18 @@ RSpec.describe JrcNico::OfferReplyJob, type: :request do
     end
   end
 
+  it 'matches conversational shipping questions only for this product and ignores unrelated public entries' do
+    JrcNico::KnowledgeDocument.create!(account: account, author: admin, approved_by: admin, approved_at: Time.current,
+                                       audience: 'both', title: 'Manual', body: 'Somente interno',
+                                       campaign_answers: "Tem frete grátis? => Segundo o manual, acima de R$ 99.\nComo usar CRM? => Abrir menu")
+    ask('Oi, gostaria de saber se tem frete grátis para o Teste, por favor?')
+    expect(outgoing.reorder(:id).last.content).to eq('Acima de R$ 99.')
+    ask('Tem frete grátis para o Outro?')
+    expect(outgoing.reorder(:id).last.content).not_to include('R$ 99')
+    ask('Como usar CRM?')
+    expect(outgoing.reorder(:id).last.content).not_to match(/Abrir menu|Somente interno/)
+  end
+
   it 'uses only approved public answers on eligible campaign questions and respects handoff' do
     doc = JrcNico::KnowledgeDocument.create!(account: account, author: admin, approved_by: admin, approved_at: Time.current,
                                              audience: 'campaigns', title: 'Manual', body: 'Não expor',

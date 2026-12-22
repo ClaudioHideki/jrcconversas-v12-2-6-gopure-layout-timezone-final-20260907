@@ -243,6 +243,19 @@ class JrcNico::OperatorSession
     end
   end
 
+  def add_knowledge(context, command)
+    return unless context[:tools].any? { |tool| tool[:name] == 'search_knowledge' }
+
+    context[:knowledge_style] = JrcNico::KnowledgeReply::STYLE
+    rows = JrcNico::KnowledgeReply.lookup(access, command.message)
+    return if rows.empty?
+
+    session.with_lock do
+      remember_result('search_knowledge', rows, command: command, remember_selection: false, source_tool: false)
+    end
+    context[:tool_results] << { tool: 'search_knowledge', result: rows }
+  end
+
   def plan(command, conversation_id, notice: nil)
     access_boundary = session.context['visible_since']
     resolve_recipient_choice(command) unless notice
@@ -276,6 +289,7 @@ class JrcNico::OperatorSession
       { tool: step.tool, arguments: step.arguments, result: step.result }
     end
     context[:tool_results] = []
+    add_knowledge(context, command) unless notice
     if notice
       context[:last_result] = nil
       context[:customer_request] = {
@@ -297,6 +311,7 @@ class JrcNico::OperatorSession
       response = continue_opportunity_read(command.message, context, response, final_read)
       if response['tool'].blank?
         reply = response['reply']
+        reply = JrcNico::KnowledgeReply.direct(reply) if reply.present? && context[:knowledge_style]
         reply = bounded_read_summary(context[:tool_results]) if generic_noop_reply?(reply) && opportunity_analysis_request?(command.message)
         command.update!(status: 'succeeded', tool: nil, arguments: {}, result: {}, reply: reply)
         session.with_lock { session.append('assistant', reply) }

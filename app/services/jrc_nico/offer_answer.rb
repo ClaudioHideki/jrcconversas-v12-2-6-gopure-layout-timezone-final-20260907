@@ -34,9 +34,9 @@ class JrcNico::OfferAnswer
   def render(topic)
     return if topic == 'handoff'
 
-    if topic == 'clarify'
+    if topic == 'clarify' && Time.current < instant('end')
       question = JrcCampaigns::SequenceReply.normalize(context.message.content)
-      answer = JrcNico::KnowledgeDocument.answer_for(context.message.account, question)
+      answer = JrcNico::KnowledgeReply.campaign(context.message.account, question, offer.fetch('product'))
       return answer if answer
     end
 

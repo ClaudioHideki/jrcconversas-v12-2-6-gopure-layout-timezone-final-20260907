@@ -31,6 +31,8 @@ Nenhuma execução funcional é iniciada por este bootstrap. As frentes já em a
 
 ## Concluído (Done)
 
+- NICO consulta orientações aprovadas no assistente interno. Nas campanhas, usa somente respostas públicas comerciais compatíveis com a pergunta e preserva os controles da oferta. Validação local com provedor simulado, sem deploy.
+
 - [x] Sequências de campanhas em ambiente local. Calendário, rascunhos, confirmação de interesse por oferta e recusas automáticas por conta. Ver [ADR 0022](docs/adr/0022-sequencias-de-campanhas.md). Sem publicação ou deploy.
 
 - [x] **SERVICEDESK-AUTO-20261217:** Acesso automático de novos usuários da conta após confirmação, com opt-in por unidade, perfis preservados, auditoria, idempotência e revogação respeitada. Implementação e validação local concluídas: 85 exemplos, incluindo MFA em rodada separada, mais o comando real de ativação. CI e imagem autorizadas em andamento. Campanhas/propostas preservadas; sem deploy. [QA](docs/qa/gopure-service-desk-acesso-automatico-20261217.md).
