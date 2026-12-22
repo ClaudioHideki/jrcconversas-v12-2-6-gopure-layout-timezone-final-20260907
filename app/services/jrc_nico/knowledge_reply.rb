@@ -27,10 +27,11 @@ class JrcNico::KnowledgeReply
     term = query(message)
     return [] unless term
 
-    executor = JrcNico::ToolExecutor.new(access)
-    results = executor.call('search_knowledge', { 'query' => term })
-    results = executor.call('search_knowledge', { 'query' => term.tr('.', ' ') }) if results.empty? && term.include?('.')
-    results.first(3)
+    # Read approved context only. Tool execution must wait for a validated runtime response.
+    documents = JrcNico::KnowledgeDocument.where(account: access.authorize!.account)
+    results = documents.matching(term).limit(3)
+    results = documents.matching(term.tr('.', ' ')).limit(3) if term.include?('.') && results.empty?
+    results.map { |doc| { id: doc.id, resource_type: doc.class.name, title: doc.title, body: doc.excerpt(4000) } }
   end
 
   def self.commercial?(key)

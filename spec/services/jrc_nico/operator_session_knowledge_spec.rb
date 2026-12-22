@@ -6,6 +6,7 @@ RSpec.describe JrcNico::OperatorSession do
   let(:operator) { described_class.new(account: account, user: user) }
 
   it 'finds the coupon before the first inference and answers directly' do
+    expect(JrcNico::ToolExecutor).not_to receive(:new)
     JrcNico::KnowledgeDocument.create!(account: account, author: user, approved_by: user, approved_at: Time.current,
                                        title: 'Manual', body: 'BEMVINDA15 dá 15% na primeira compra.')
     allow(JrcNico::OperationalInference).to receive(:call) do |**args|
