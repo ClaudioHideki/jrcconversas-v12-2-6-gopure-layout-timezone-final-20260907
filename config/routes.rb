@@ -884,7 +884,9 @@ Rails.application.routes.draw do
             resources :proposals, only: [:create] do
               post :approve, on: :member
             end
-            resources :knowledge_documents, only: [:index, :create, :update] do
+            resources :knowledge_documents, only: [:index, :create, :update, :destroy] do
+              post :replace, on: :member
+              patch :toggle, on: :member
               post :approve, on: :member
             end
             resources :runs, only: [:index, :show, :create] do

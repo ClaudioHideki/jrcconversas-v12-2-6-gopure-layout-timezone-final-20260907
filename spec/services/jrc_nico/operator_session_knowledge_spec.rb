@@ -1,13 +1,13 @@
 require 'rails_helper'
 
-RSpec.describe 'NICO bounded workflows and approved company knowledge' do
+RSpec.describe JrcNico::OperatorSession do
   let(:account) { create(:account, custom_attributes: { 'nico_enabled' => true }) }
   let(:user) { create(:user, account: account, role: :administrator) }
-  let(:operator) { JrcNico::OperatorSession.new(account: account, user: user) }
+  let(:operator) { described_class.new(account: account, user: user) }
 
   def command(workflow, state)
     operator.session.commands.create!(request_id: SecureRandom.uuid, message: 'Synthetic bounded workflow', status: state,
-                                       execution_context: { 'workflow_id' => workflow })
+                                      execution_context: { 'workflow_id' => workflow })
   end
 
   it 'stops at twelve persisted steps before another provider plan or tool execution' do
@@ -35,11 +35,19 @@ RSpec.describe 'NICO bounded workflows and approved company knowledge' do
     other = create(:account)
     owner = create(:user, account: other, role: :administrator)
     JrcNico::KnowledgeDocument.create!(account: other, author: owner, approved_by: owner, approved_at: Time.current,
-                                      title: 'Synthetic telescope foreign', body: 'Foreign telescope')
+                                       title: 'Synthetic telescope foreign', body: 'Foreign telescope')
     executor = JrcNico::ToolExecutor.new(operator.access)
     expect(executor.call('search_knowledge', { 'query' => 'telescope' }).pluck(:id)).to eq([document.id])
     document.update!(body: 'Revised telescope procedure')
     expect(document.reload.approved_at).to be_nil
     expect(executor.call('search_knowledge', { 'query' => 'telescope' })).to eq([])
+  end
+
+  it 'returns a relevant passage beyond the first 4000 characters without changing the approval digest' do
+    doc = JrcNico::KnowledgeDocument.create!(account: account, author: user, approved_by: user, approved_at: Time.current,
+                                             title: 'Manual', body: "#{'Introdução. ' * 500} Entrega expressa em Curitiba.")
+    hit = JrcNico::KnowledgeDocument.where(account: account).matching('Curitiba').first!
+    expect(hit.excerpt(1750)).to include('Curitiba')
+    expect(hit.digest).to eq(doc.digest)
   end
 end

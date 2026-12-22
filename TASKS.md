@@ -94,3 +94,4 @@ A implementação, testes locais e limitações estão registrados em [docs/qa/g
 - [x] NICO por sequência de WhatsApp Cloud com adesão explícita do administrador, respostas limitadas à oferta e atendimento humano para exceções. [Decisão e testes](docs/adr/0023-nico-sequencias.md). Sem ativação em produção.
 
 - [x] WhatsApp templates: restore four InboxPolicy permissions and check routed actions. Verified 23 policy/request examples, campaign and send regressions, Chrome with 17 synthetic templates and 7 teams (mock provider).
+- [x] NICO: fontes administrativas por conta, revisão, substituição com histórico, expiração e exclusão. Respostas públicas separadas para campanhas. Testes isolados, sem deploy.

@@ -5,9 +5,10 @@ class JrcNico::ContextBuilder
 
   def build(message, agent_key: 'nico')
     @access.authorize!
+    entries = @access.conversation.messages.where(account_id: @access.account.id, private: false).where.not(content: [nil, ''])
+                     .reorder(id: :desc).limit(40).to_a.reverse
     {
-      conversation: @access.conversation.messages.where(account_id: @access.account.id, private: false).where.not(content: [nil, ''])
-                           .reorder(id: :desc).limit(40).to_a.reverse.map do |entry|
+      conversation: entries.map do |entry|
         { source: 'conversation', reference: "message:#{entry.id}", text: "#{entry.message_type}: #{entry.content.to_s.first(1000)}" }
       end,
       crm: crm_context,
@@ -29,10 +30,10 @@ class JrcNico::ContextBuilder
   end
 
   def knowledge_context(message)
-    JrcNico::KnowledgeDocument.where(account_id: @access.account.id).approved
-                             .where("to_tsvector('portuguese', title || ' ' || body) @@ plainto_tsquery('portuguese', ?)", message)
-                             .order(updated_at: :desc).limit(10).map do |document|
-      { source: 'knowledge', reference: "document:#{document.id}:#{document.digest.first(12)}", text: "#{document.title}\n#{document.body}".first(2000) }
+    documents = JrcNico::KnowledgeDocument.where(account_id: @access.account.id).matching(message)
+    documents.order(updated_at: :desc).limit(10).map do |document|
+      { source: 'knowledge', reference: "document:#{document.id}:#{document.digest.first(12)}",
+        text: "#{document.title}\n#{document.excerpt(1750)}".first(2000) }
     end
   end
 end

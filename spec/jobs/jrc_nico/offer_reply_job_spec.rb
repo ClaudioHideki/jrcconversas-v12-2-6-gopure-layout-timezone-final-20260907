@@ -258,4 +258,18 @@ RSpec.describe JrcNico::OfferReplyJob, type: :request do
       expect(outgoing).to be_empty
     end
   end
+
+  it 'uses only approved public answers on eligible campaign questions and respects handoff' do
+    doc = JrcNico::KnowledgeDocument.create!(account: account, author: admin, approved_by: admin, approved_at: Time.current,
+                                             audience: 'campaigns', title: 'Manual', body: 'Não expor',
+                                             campaign_answers: "Tem frete grátis? => Consulte a região.\nQuero um atendente => Não enviar")
+    ask('Tem frete grátis?')
+    expect(outgoing.reorder(:id).last.content).to eq('Consulte a região.')
+    doc.update!(disabled_at: Time.current)
+    ask('Tem frete grátis?')
+    expect(outgoing.reorder(:id).last.content).not_to eq('Consulte a região.')
+    doc.update!(disabled_at: nil)
+    ask('Quero um atendente')
+    expect(outgoing.reorder(:id).last.content).to include('equipe')
+  end
 end

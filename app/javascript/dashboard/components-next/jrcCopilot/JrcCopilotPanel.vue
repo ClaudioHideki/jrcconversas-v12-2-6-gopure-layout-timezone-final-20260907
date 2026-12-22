@@ -34,8 +34,12 @@ import { nextNicoAutomaticCall } from './nicoAutomaticCalls';
 import { useWhatsappCallSession } from 'dashboard/composables/useWhatsappCallSession';
 
 const props = defineProps({ embedded: { type: Boolean, default: false } });
-const { t } = useI18n();
-const label = key => t(`JRC_NICO.OPERATOR.${key}`);
+const { t, tm, rt } = useI18n();
+const label = (key, group) => {
+  const operator = tm('JRC_NICO.OPERATOR');
+  const translated = group ? operator[group]?.[key] : operator[key];
+  return translated ? rt(translated) : key;
+};
 const avatarUrl = '/brand-assets/jrc-copilot-avatar.png';
 const route = useRoute();
 const router = useRouter();
@@ -510,9 +514,7 @@ watch(
 );
 const formatValue = (value, field) => {
   if (field === 'allowed_actions')
-    return value
-      .map(action => t(`JRC_NICO.OPERATOR.ACTIONS.${action}`))
-      .join(', ');
+    return value.map(action => label(action, 'ACTIONS')).join(', ');
   if (typeof value === 'boolean') return label(value ? 'YES' : 'NO');
   if (value && typeof value === 'object') return JSON.stringify(value, null, 2);
   return String(value);
@@ -694,6 +696,38 @@ onBeforeUnmount(() => {
       />
     </div>
     <div
+      v-if="state.can_manage_knowledge"
+      class="flex gap-4 border-b border-n-weak px-3 text-sm"
+    >
+      <button
+        type="button"
+        class="py-2"
+        :class="{ 'border-b-2 border-n-blue-9': !knowledgeOpen }"
+        :aria-pressed="!knowledgeOpen"
+        @click="knowledgeOpen = false"
+      >
+        {{ t('JRC_NICO.CHAT.TITLE') }}
+      </button>
+      <button
+        type="button"
+        class="py-2"
+        :class="{ 'border-b-2 border-n-blue-9': knowledgeOpen }"
+        :aria-pressed="knowledgeOpen"
+        @click="!knowledgeOpen && toggleKnowledge()"
+      >
+        {{ t('JRC_NICO.SOURCES.TITLE') }}
+      </button>
+    </div>
+    <div
+      v-if="knowledgeOpen && state.can_manage_knowledge"
+      ref="knowledgePanel"
+      tabindex="-1"
+      class="min-h-0 flex-1 overflow-y-auto p-3"
+    >
+      <NicoKnowledgePanel :account-id="accountId" />
+    </div>
+    <div
+      v-show="!knowledgeOpen || !state.can_manage_knowledge"
       ref="scroller"
       class="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3"
     >
@@ -717,18 +751,16 @@ onBeforeUnmount(() => {
             v-for="choice in choices"
             :key="choice.id"
             class="flex items-center gap-2 text-sm"
-            ><input
-              v-model="selected"
-              type="checkbox"
-              :value="choice.id"
-            /><span
-              >{{ choice.name }} · {{ choice.id }} · {{ choice.inbox }}</span
-            ></label
           >
+            <input v-model="selected" type="checkbox" :value="choice.id" />
+            <span>{{
+              [choice.name, choice.id, choice.inbox].join(' · ')
+            }}</span>
+          </label>
         </div>
-        <label class="block text-xs"
-          >{{ label('OBJECTIVE')
-          }}<textarea
+        <label class="block text-xs">
+          <span>{{ label('OBJECTIVE') }}</span>
+          <textarea
             v-model="objective"
             required
             maxlength="2000"
@@ -736,23 +768,24 @@ onBeforeUnmount(() => {
             class="mt-1 w-full rounded border border-n-weak bg-n-solid-2 p-2 text-sm"
           />
         </label>
-        <label class="flex items-center gap-2 text-xs"
-          >{{ label('HOURS')
-          }}<input
+        <label class="flex items-center gap-2 text-xs">
+          <span>{{ label('HOURS') }}</span>
+          <input
             v-model="hours"
             type="number"
             min="1"
             max="8"
             required
             class="w-16 rounded border border-n-weak bg-n-solid-2 p-1"
-        /></label>
+          />
+        </label>
         <label
           v-if="state.tools.some(tool => tool.name === 'create_lead')"
           class="flex items-center gap-2 text-xs"
-          ><input v-model="allowCrm" type="checkbox" />{{
-            label('ALLOW_CRM')
-          }}</label
         >
+          <input v-model="allowCrm" type="checkbox" />
+          <span>{{ label('ALLOW_CRM') }}</span>
+        </label>
         <p class="text-xs text-n-slate-11">{{ label('DELEGATION_SCOPE') }}</p>
         <fieldset class="space-y-2 rounded border border-n-weak p-2 text-xs">
           <legend class="px-1 font-medium">
@@ -764,7 +797,7 @@ onBeforeUnmount(() => {
             class="flex items-start gap-2"
           >
             <input v-model="allowedActions" type="checkbox" :value="action" />
-            <span>{{ t(`JRC_NICO.OPERATOR.ACTIONS.${action}`) }}</span>
+            <span>{{ label(action, 'ACTIONS') }}</span>
           </label>
           <p class="text-n-slate-11">{{ label('AUTOMATIC_SCOPE') }}</p>
         </fieldset>
@@ -785,13 +818,6 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </form>
-      <div
-        v-if="knowledgeOpen && state.can_manage_knowledge"
-        ref="knowledgePanel"
-        tabindex="-1"
-      >
-        <NicoKnowledgePanel :account-id="accountId" />
-      </div>
       <h3 class="sr-only">{{ t('JRC_NICO.UX.CHAT_TITLE') }}</h3>
       <p v-if="!state.messages.length" class="text-sm text-n-slate-11">
         {{ t('JRC_NICO.CHAT.GREETING') }}
@@ -822,7 +848,11 @@ onBeforeUnmount(() => {
           class="text-xs font-semibold text-n-blue-11"
           @click="openConversation(command.source_conversation_id)"
         >
-          {{ command.source_contact }} · #{{ command.source_conversation_id }}
+          {{
+            [command.source_contact, command.source_conversation_id].join(
+              ' · #'
+            )
+          }}
         </button>
         <h3
           v-if="command.status === 'awaiting_confirmation'"
@@ -835,7 +865,7 @@ onBeforeUnmount(() => {
           {{ t('JRC_NICO.UX.CONFIRM_TITLE') }}
         </h3>
         <p v-else class="text-xs font-semibold">
-          {{ t(`JRC_NICO.OPERATOR.STATES.${command.status}`) }}
+          {{ label(command.status, 'STATES') }}
         </p>
         <p class="text-sm">{{ toolLabel(command) }}</p>
         <p v-if="command.result?.broker_send" class="text-sm" role="status">
@@ -873,7 +903,7 @@ onBeforeUnmount(() => {
             class="flex flex-wrap gap-x-2"
           >
             <dt class="text-n-slate-11">
-              {{ t(`JRC_NICO.OPERATOR.FIELDS.${field}`) }}
+              {{ label(field, 'FIELDS') }}
             </dt>
             <dd class="min-w-0 break-words">{{ formatValue(value, field) }}</dd>
           </div>
@@ -1126,9 +1156,13 @@ onBeforeUnmount(() => {
                 type="button"
                 @click="openConversation(delegation.conversation_id)"
               >
-                {{ delegation.contact_name }} · {{ delegation.conversation_id }}
+                {{
+                  [delegation.contact_name, delegation.conversation_id].join(
+                    ' · '
+                  )
+                }}
               </button>
-              <p>{{ t(`JRC_NICO.OPERATOR.STATES.${delegation.status}`) }}</p>
+              <p>{{ label(delegation.status, 'STATES') }}</p>
               <p
                 v-if="delegation.summary"
                 class="mt-1 line-clamp-2 whitespace-pre-wrap"
@@ -1181,6 +1215,7 @@ onBeforeUnmount(() => {
       </section>
     </div>
     <NicoComposer
+      v-show="!knowledgeOpen || !state.can_manage_knowledge"
       v-model="input"
       :voice="voice"
       :busy="processing"

@@ -1,34 +1,87 @@
 class Api::V1::Accounts::JrcNico::KnowledgeDocumentsController < Api::V1::Accounts::BaseController
   before_action :ensure_administrator
-  before_action :set_document, only: [:update, :approve]
+  before_action :set_document, except: [:index, :create]
+  rescue_from ActiveRecord::RecordInvalid do |error|
+    render json: { error: error.record.errors.full_messages.join(', ') }, status: :unprocessable_entity
+  end
+  rescue_from ActiveRecord::RecordNotUnique do
+    conflict
+  end
 
   def index
-    render json: scope.order(updated_at: :desc).limit(100).map { |document| snapshot(document) }
+    render json: scope.order(updated_at: :desc).map { |document| snapshot(document) }
   end
 
   def create
-    document = scope.create!(document_params.merge(author: Current.user))
-    render json: snapshot(document), status: :created
+    render json: snapshot(scope.create!(document_params.merge(author: Current.user))), status: :created
   end
 
   def update
-    @document.with_lock do
+    change do
       @document.update!(document_params.merge(approved_at: nil, approved_by: nil))
+      render json: snapshot(@document)
     end
-    render json: snapshot(@document)
+  end
+
+  def replace
+    change do
+      next conflict unless @document.approved_at
+
+      draft = scope.create!(document_params.merge(author: Current.user, previous_id: @document.id))
+      render json: snapshot(draft), status: :created
+    end
   end
 
   def approve
-    accepted = @document.with_lock do
-      next false unless params[:digest] == @document.digest
+    change do
+      next conflict unless params[:digest] == @document.digest && !@document.approved_at
 
+      if @document.previous_id
+        original = scope.lock.find(@document.previous_id)
+        next conflict if original.archived_at || !original.approved_at
+
+        original.update!(archived_at: Time.current)
+      end
       @document.update!(approved_at: Time.current, approved_by: Current.user)
-      true
+      render json: snapshot(@document)
     end
-    render json: accepted ? snapshot(@document) : { error: 'document_changed' }, status: accepted ? :ok : :conflict
+  end
+
+  def toggle
+    change do
+      next conflict unless @document.approved_at && [true, false].include?(params[:enabled])
+
+      @document.update!(disabled_at: params[:enabled] ? nil : Time.current)
+      render json: snapshot(@document)
+    end
+  end
+
+  def destroy
+    change do
+      row = @document
+      loop do
+        row.destroy!
+        break unless row.approved_at && row.previous_id
+
+        row = scope.lock.find(row.previous_id)
+      end
+      head :no_content
+    end
   end
 
   private
+
+  def change
+    @document.with_lock do
+      return_conflict = @document.archived_at || (action_name != 'toggle' && scope.exists?(previous_id: @document.id)) ||
+                        (params.key?(:expected_digest) && params[:expected_digest] != @document.digest)
+      return_conflict ? conflict : yield
+    end
+  end
+
+  def conflict
+    render json: { error: 'Documento alterado ou com substituição pendente. Atualize a lista.' }, status: :conflict
+  end
 
   def scope
     JrcNico::KnowledgeDocument.where(account: Current.account)
@@ -45,10 +98,14 @@ class Api::V1::Accounts::JrcNico::KnowledgeDocumentsController < Api::V1::Accoun
   end
 
   def document_params
-    params.permit(:title, :body, :customer_visible)
+    data = params.permit(:title, :body, :audience, :source_name, :expires_on, :campaign_answers)
+    data[:customer_visible] = false
+    data[:campaign_answers] = nil if data[:audience] == 'internal'
+    data
   end
 
   def snapshot(document)
-    document.as_json(only: [:id, :title, :body, :customer_visible, :author_id, :approved_by_id, :approved_at, :updated_at]).merge(digest: document.digest)
+    expired = document.expires_on && document.expires_on < Time.current.in_time_zone('America/Sao_Paulo').to_date
+    document.as_json(except: [:account_id]).merge(digest: document.digest, expired: expired)
   end
 end

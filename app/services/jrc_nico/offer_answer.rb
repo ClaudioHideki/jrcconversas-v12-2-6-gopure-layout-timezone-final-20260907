@@ -34,6 +34,12 @@ class JrcNico::OfferAnswer
   def render(topic)
     return if topic == 'handoff'
 
+    if topic == 'clarify'
+      question = JrcCampaigns::SequenceReply.normalize(context.message.content)
+      answer = JrcNico::KnowledgeDocument.answer_for(context.message.account, question)
+      return answer if answer
+    end
+
     JrcNico::OfferDialogue::REPLIES[topic] || commercial_answer(topic) || JrcNico::OfferDialogue::REPLIES.fetch('clarify')
   end
 
