@@ -92,6 +92,8 @@ jobs:
           spec/controllers/api_controller_spec.rb
           spec/controllers/super_admin/accounts_controller_spec.rb
           spec/controllers/api/v1/accounts/conversations/direct_uploads_controller_spec.rb
+          spec/policies/inbox_policy_whatsapp_templates_spec.rb
+          spec/requests/api/v1/accounts/inbox_whatsapp_templates_spec.rb
           spec/services/whatsapp/csat_template_service_spec.rb
           spec/services/whatsapp/incoming_message_whatsapp_cloud_service_spec.rb
           spec/jobs/webhooks/whatsapp_events_job_spec.rb

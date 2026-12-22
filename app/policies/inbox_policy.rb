@@ -62,6 +62,21 @@ class InboxPolicy < ApplicationPolicy
     @account_user.administrator?
   end
 
+  # check_authorization uses Inbox after fetch_inbox has authorized the scoped record.
+  def whatsapp_templates?
+    return false unless user && account
+    return false unless record == Inbox || (record.account_id == account.id && show?)
+
+    user.is_a?(SuperAdmin) || template_member?
+  end
+
+  def refresh_whatsapp_templates?
+    whatsapp_templates? && (user.is_a?(SuperAdmin) || account_user.administrator?)
+  end
+
+  alias update_whatsapp_template_rule? refresh_whatsapp_templates?
+  alias whatsapp_template_logs? refresh_whatsapp_templates?
+
   def health?
     @account_user.administrator?
   end
@@ -80,5 +95,11 @@ class InboxPolicy < ApplicationPolicy
 
   def set_inbound_calls?
     @account_user.administrator?
+  end
+
+  private
+
+  def template_member?
+    account_user.present? && account_user.account_id == account.id && account_user.user_id == user.id
   end
 end

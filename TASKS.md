@@ -92,3 +92,5 @@ A implementação, testes locais e limitações estão registrados em [docs/qa/g
 - [ ] **CAMPANHAS-EXCEL-META** — Importação XLSX com variáveis por destinatário, editor em português e prévia por contato implementados localmente. 219 testes da suíte de interface e uma simulação local de troca de destinatário passaram. Pendente validação Rails e de integração. Sem envio ou deploy.
 
 - [x] NICO por sequência de WhatsApp Cloud com adesão explícita do administrador, respostas limitadas à oferta e atendimento humano para exceções. [Decisão e testes](docs/adr/0023-nico-sequencias.md). Sem ativação em produção.
+
+- [x] WhatsApp templates: restore four InboxPolicy permissions and check routed actions. Verified 23 policy/request examples, campaign and send regressions, Chrome with 17 synthetic templates and 7 teams (mock provider).
