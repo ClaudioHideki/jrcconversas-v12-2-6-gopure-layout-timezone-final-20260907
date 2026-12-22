@@ -6,6 +6,10 @@ const normalize = value =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 
+export function checkContactLimit(size) {
+  if (size > 10000) throw Error('contact_limit');
+}
+
 export function excelContacts([header = [], ...rows]) {
   const columns = header.map(normalize);
   const find = names => columns.findIndex(key => names.includes(key));
@@ -33,6 +37,7 @@ export function excelContacts([header = [], ...rows]) {
   const seen = new Set();
   rows.forEach((row, i) => {
     if (!row.some(clean)) return;
+    checkContactLimit(entries.length + skipped.length + 1);
     const digits = clean(row[phone]).replace(/\D/g, '');
     const local =
       digits.length === 13 && digits.startsWith('55')

@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n';
 import JrcCampaignsAPI from 'dashboard/api/jrcCampaigns';
 import { useAlert } from 'dashboard/composables';
 import { readContacts } from '../excelContacts';
-import { parseContactList } from '../contactListParser';
+import { importContacts } from '../importContacts';
+import { parseContactFile } from '../contactListParser';
 
 defineProps({
   lists: { type: Array, default: () => [] },
@@ -20,10 +21,11 @@ const result = ref(null);
 const error = ref('');
 const excelExample = '{{1}}, {{2}}, {{3}}';
 const excel = ref(null);
+const progress = ref(null);
 const parsed = computed(() => {
   if (excel.value) return excel.value;
   try {
-    return { entries: parseContactList(inputText.value), failed: false };
+    return parseContactFile(inputText.value);
   } catch {
     return { entries: [], failed: true };
   }
@@ -39,15 +41,23 @@ const loadCsv = async event => {
     inputText.value = '';
     saving.value = true;
     if (/\.xlsx$/i.test(file.name)) excel.value = await readContacts(file);
-    else inputText.value = await file.text();
+    else {
+      const csv = await file.text();
+      const data = parseContactFile(csv);
+      if (data.entries.some(row => row.excel_variables) || data.skipped.length)
+        excel.value = data;
+      else inputText.value = csv;
+    }
     if (!name.value) name.value = file.name.replace(/\.(csv|xlsx)$/i, '');
-  } catch {
+  } catch (failure) {
     inputText.value = '';
-    error.value = t(
-      /\.xlsx$/i.test(file.name)
-        ? 'JRC_CAMPAIGNS.META.EXCEL_ERROR'
-        : 'JRC_CAMPAIGNS.SANITIZE.FILE_ERROR'
-    );
+    if (failure.message === 'contact_limit') {
+      error.value = t('JRC_CAMPAIGNS.META.CONTACT_LIMIT');
+    } else {
+      error.value = /\.xlsx$/i.test(file.name)
+        ? t('JRC_CAMPAIGNS.META.EXCEL_ERROR')
+        : t('JRC_CAMPAIGNS.SANITIZE.FILE_ERROR');
+    }
   } finally {
     saving.value = false;
     event.target.value = '';
@@ -60,10 +70,14 @@ const sanitize = async () => {
   saving.value = true;
   result.value = null;
   try {
-    const { data } = await JrcCampaignsAPI.createSanitizedList({
-      name: name.value,
-      entries: parsedEntries.value,
-    });
+    const { data } = await importContacts(
+      JrcCampaignsAPI,
+      {
+        name: name.value,
+        entries: parsedEntries.value,
+      },
+      progress
+    );
     result.value = data;
     excel.value = null;
     name.value = '';
@@ -137,6 +151,15 @@ const removeList = async id => {
       <p class="mt-2 text-xs text-n-slate-12">
         {{ t('JRC_CAMPAIGNS.SANITIZE.FORMAT_HELP') }}
       </p>
+      <div v-if="progress" role="status">
+        {{ t('JRC_CAMPAIGNS.META.IMPORT_PROGRESS', progress) }}
+        <progress
+          class="w-full"
+          :max="progress.total"
+          :value="progress.done"
+          :aria-label="t('JRC_CAMPAIGNS.META.IMPORT_PROGRESS', progress)"
+        />
+      </div>
       <p
         v-if="excel?.skipped.length"
         class="text-sm text-n-ruby-11"

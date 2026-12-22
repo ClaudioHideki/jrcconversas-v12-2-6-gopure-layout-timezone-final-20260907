@@ -35,6 +35,7 @@ class JrcCampaigns::AudienceResolver
 
   def build_preview
     resolved = resolved_entries
+    @list_eligibility = JrcCampaigns::ListEligibility.for(campaign, resolved)
     counters = Hash.new(0)
     rejections = []
     eligible = resolved.filter_map do |entry|
@@ -85,9 +86,7 @@ class JrcCampaigns::AudienceResolver
   end
 
   def whatsapp_rejection(entry, destination)
-    policy = JrcCampaigns::EligibilityPolicy.new(account: account, phone_number: destination, contact: entry.contact,
-                                                 purpose: 'whatsapp_campaigns')
-    reason = policy.rejection_reason
+    reason = JrcCampaigns::ListEligibility.reason(@list_eligibility, account, destination, entry.contact)
     return unless reason
 
     [reason == 'Telefone inválido.' ? :without_destination_count : :without_consent_count, reason]

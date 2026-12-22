@@ -1,5 +1,3 @@
-require 'set'
-
 class JrcCampaigns::Sanitizer
   def initialize(account:, user:, name:, entries:, include_channel_statuses: true)
     @account = account
@@ -12,41 +10,15 @@ class JrcCampaigns::Sanitizer
   def perform
     JrcCampaigns::SanitizedList.transaction do
       list = account.jrc_campaign_sanitized_lists.create!(name: name, created_by: user)
-      seen_phones = Set.new
-      seen_emails = Set.new
-      stats = Hash.new(0)
-
-      entries.each do |raw|
-        data = raw.respond_to?(:to_h) ? raw.to_h.with_indifferent_access : { phone: raw.to_s }
-        phone = data[:phone] || data[:telefone] || data[:phone_number] || data[:celular]
-        email = data[:email] || data[:e_mail]
-        normalized_phone = JrcCampaigns::PhoneNormalizer.call(phone)
-        normalized_email = JrcCampaigns::EmailNormalizer.call(email)
-        phone_status, phone_reason = classify_phone(normalized_phone, seen_phones)
-        email_status, email_reason = classify_email(normalized_email, seen_emails)
-        status, reason = overall_status(phone_status, email_status, phone_reason, email_reason)
-
-        seen_phones << normalized_phone if normalized_phone.present?
-        seen_emails << normalized_email if normalized_email.present?
-        stats[status] += 1
-        stats['valid_phone'] += 1 if phone_status == 'valid'
-        stats['valid_email'] += 1 if email_status == 'valid'
-        metadata = data.except(:name, :nome, :phone, :telefone, :phone_number, :celular, :email, :e_mail)
-        metadata = metadata.merge('phone_status' => phone_status, 'email_status' => email_status) if @include_channel_statuses
-
-        list.entries.create!(
-          name: data[:name] || data[:nome],
-          phone_number: phone,
-          normalized_phone: normalized_phone,
-          email: email,
-          normalized_email: normalized_email,
-          status: status,
-          reason: reason,
-          metadata: metadata
-        )
+      @seen_phones = Set.new
+      @seen_emails = Set.new
+      @stats = Hash.new(0)
+      entries.each_slice(500) do |batch|
+        rows = batch.map { |raw| attributes_for(raw) }
+        list.entries.insert_all!(rows, record_timestamps: true) # rubocop:disable Rails/SkipsModelValidations
       end
 
-      list.update!(stats: stats.merge('total' => entries.size))
+      list.update!(stats: @stats.merge('total' => entries.size))
       list
     end
   end
@@ -54,6 +26,35 @@ class JrcCampaigns::Sanitizer
   private
 
   attr_reader :account, :user, :name, :entries
+
+  def attributes_for(raw)
+    data = raw.respond_to?(:to_h) ? raw.to_h.with_indifferent_access : { phone: raw.to_s }
+    phone = data[:phone] || data[:telefone] || data[:phone_number] || data[:celular]
+    email = data[:email] || data[:e_mail]
+    classify(data, phone, email)
+  end
+
+  def classify(data, phone, email)
+    normalized_phone = JrcCampaigns::PhoneNormalizer.call(phone)
+    normalized_email = JrcCampaigns::EmailNormalizer.call(email)
+    phone_status, phone_reason = classify_phone(normalized_phone, @seen_phones)
+    email_status, email_reason = classify_email(normalized_email, @seen_emails)
+    status, reason = overall_status(phone_status, email_status, phone_reason, email_reason)
+
+    record_status(normalized_phone, normalized_email, status, phone_status, email_status)
+    metadata = data.except(:name, :nome, :phone, :telefone, :phone_number, :celular, :email, :e_mail)
+    metadata = metadata.merge('phone_status' => phone_status, 'email_status' => email_status) if @include_channel_statuses
+    { name: data[:name] || data[:nome], phone_number: phone, normalized_phone: normalized_phone,
+      email: email, normalized_email: normalized_email, status: status, reason: reason, metadata: metadata }
+  end
+
+  def record_status(normalized_phone, normalized_email, status, phone_status, email_status)
+    @seen_phones << normalized_phone if normalized_phone.present?
+    @seen_emails << normalized_email if normalized_email.present?
+    @stats[status] += 1
+    @stats['valid_phone'] += 1 if phone_status == 'valid'
+    @stats['valid_email'] += 1 if email_status == 'valid'
+  end
 
   def blacklisted_phones
     @blacklisted_phones ||= account.jrc_campaign_blacklists.pluck(:phone_number).to_set

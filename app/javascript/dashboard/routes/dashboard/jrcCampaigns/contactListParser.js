@@ -1,4 +1,6 @@
-export const parseContactList = input => {
+import { excelContacts, checkContactLimit } from './excelContacts';
+
+export const parseContactFile = input => {
   const text = input.replace(/^\uFEFF/, '');
   const separators = { ',': 0, ';': 0, '\t': 0 };
   let quoted = false;
@@ -50,7 +52,10 @@ export const parseContactList = input => {
     }
   }
   if (quoted) throw new Error('invalid_csv');
-  if (!rows.length) return [];
+  if (!rows.length) return { entries: [], skipped: [] };
+  if (rows[0].some(key => /^\{\{\s*\d+\s*\}\}$/.test(key))) {
+    return excelContacts(rows);
+  }
   const aliases = {
     name: ['nome', 'name'],
     phone: ['telefone', 'phone', 'phone_number', 'celular'],
@@ -64,7 +69,9 @@ export const parseContactList = input => {
     ])
   );
   const hasHeader = Object.values(indexes).some(index => index >= 0);
-  return (hasHeader ? rows.slice(1) : rows).map(parts => {
+  const records = hasHeader ? rows.slice(1) : rows;
+  checkContactLimit(records.length);
+  const entries = records.map(parts => {
     if (hasHeader)
       return Object.fromEntries(
         Object.entries(indexes).map(([key, index]) => [
@@ -80,4 +87,7 @@ export const parseContactList = input => {
         : { name: parts[0], email: parts[1] };
     return { name: parts[0], phone: parts[1], email: parts[2] || '' };
   });
+  return { entries, skipped: [] };
 };
+
+export const parseContactList = input => parseContactFile(input).entries;

@@ -60,6 +60,7 @@ const audienceLists = computed(() => [
 ]);
 const uploadingStep = ref(null);
 const previewingAudience = ref(false);
+const audienceFailed = ref(false);
 const audiencePreview = ref({
   found_count: null,
   available_recipients: null,
@@ -1007,6 +1008,7 @@ const refreshAudiencePreview = async () => {
   const request = audienceRequest;
   const selectionSignature = audienceSelectionSignature.value;
   previewingAudience.value = true;
+  audienceFailed.value = false;
   try {
     const { data } = await JrcCampaignsAPI.audiencePreview({
       inbox_id: selectedInboxIds.value[0],
@@ -1027,6 +1029,7 @@ const refreshAudiencePreview = async () => {
       selectionSignature !== audienceSelectionSignature.value
     )
       return;
+    audienceFailed.value = true;
     audiencePreview.value = {
       ...audiencePreview.value,
       found_count: null,
@@ -2015,6 +2018,13 @@ watch(
                     {{ $t('JRC_CAMPAIGNS.REFRESH') }}
                   </button>
                 </div>
+                <p
+                  v-if="audienceFailed"
+                  role="alert"
+                  class="mt-2 text-sm text-n-ruby-11"
+                >
+                  {{ $t('JRC_CAMPAIGNS.META.PREVIEW_ERROR') }}
+                </p>
                 <div class="mt-3 grid gap-2 sm:grid-cols-3">
                   <div
                     v-for="(item, index) in [

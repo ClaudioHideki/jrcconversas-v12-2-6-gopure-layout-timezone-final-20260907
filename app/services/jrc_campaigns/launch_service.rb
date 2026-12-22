@@ -23,8 +23,13 @@ class JrcCampaigns::LaunchService
 
   def launch_execution
     execution = start_execution
-    build_recipients(execution)
-    schedule_recipients(execution)
+    rows = campaign.review_snapshot.fetch('recipients')
+    if campaign.audience_type == 'sanitized_list' && rows.size > JrcCampaigns::ListImport::SIZE
+      JrcCampaigns::ListLaunch.new(campaign, execution, cloud_only?).perform(rows) { random_delay }
+    else
+      build_recipients(execution)
+      schedule_recipients(execution)
+    end
     JrcCampaigns::EventLogger.call(campaign: campaign, execution: execution, event_type: 'execution_started')
     execution
   end
