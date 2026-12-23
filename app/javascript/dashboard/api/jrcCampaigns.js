@@ -7,8 +7,8 @@ class JrcCampaignsAPI extends ApiClient {
     super('jrc_campaigns/campaigns', { accountScoped: true });
   }
 
-  sequences() {
-    return axios.get(`${super.baseUrl()}/jrc_campaigns/sequences`);
+  sequences(params) {
+    return axios.get(`${super.baseUrl()}/jrc_campaigns/sequences`, { params });
   }
 
   setSequenceNico(id, enabled) {
@@ -26,10 +26,10 @@ class JrcCampaignsAPI extends ApiClient {
     });
   }
 
-  completeOffer(id, index, offer) {
+  completeOffer(id, index, offer, page) {
     return axios.post(
       `${super.baseUrl()}/jrc_campaigns/sequences/${id}/complete`,
-      { index, offer }
+      { index, offer, page }
     );
   }
 

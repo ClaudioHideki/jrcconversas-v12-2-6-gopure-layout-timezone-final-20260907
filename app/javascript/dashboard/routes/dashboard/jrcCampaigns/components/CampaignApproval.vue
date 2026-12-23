@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import JrcCampaignsAPI from 'dashboard/api/jrcCampaigns';
 import { useAlert } from 'dashboard/composables';
 import CampaignReviewMessage from './CampaignReviewMessage.vue';
+import WhatsappApiChoice from './WhatsappApiChoice.vue';
 
 const props = defineProps({ campaign: { type: Object, required: true } });
 const emit = defineEmits(['close', 'approved']);
@@ -282,6 +283,11 @@ const approve = async () => {
                     {{ t('JRC_CAMPAIGNS.GOVERNANCE.INBOXES') }}:
                     {{ inboxName(inboxId) }}
                   </p>
+                  <WhatsappApiChoice
+                    v-if="step.kind === 'template'"
+                    readonly
+                    :model-value="step.template_params?.whatsapp_api"
+                  />
                   <CampaignReviewMessage
                     :step="{ ...step, ...override }"
                     :definitions="definitionsFor(inboxId)"

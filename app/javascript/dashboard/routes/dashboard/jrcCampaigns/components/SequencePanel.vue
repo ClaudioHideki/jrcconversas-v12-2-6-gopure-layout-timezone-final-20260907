@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import API from 'dashboard/api/jrcCampaigns';
 import SequenceOffer from './SequenceOffer.vue';
-import { calendar } from '../sequenceCalendar';
+import WhatsappApiChoice from './WhatsappApiChoice.vue';
+import { calendar, LIMIT, prepareCalendar } from '../sequenceCalendar';
 
 const props = defineProps({ metadata: { type: Object, required: true } });
 const emit = defineEmits(['changed', 'review', 'launch', 'report']);
@@ -22,6 +23,30 @@ const variables = [
 const rows = ref([]);
 const draft = ref(null);
 const busy = ref(false);
+const page = ref(0);
+const issues = ref([]);
+const lines = ref([]);
+const progress = ref(null);
+let mounted = true;
+onUnmounted(() => {
+  mounted = false;
+});
+function updateProgress(key, done, total) {
+  progress.value = { label: tr(key, { done, total }), done, total };
+}
+function visible(offers, current = 0) {
+  return offers
+    .slice(current * 60, current * 60 + 60)
+    .map((offer, index) => ({ offer, i: current * 60 + index }));
+}
+function removeOffer(i) {
+  draft.value.offers.splice(i, 1);
+  lines.value.splice(i, 1);
+  page.value = Math.min(
+    page.value,
+    Math.floor((draft.value.offers.length - 1) / 60)
+  );
+}
 const error = ref('');
 const notice = ref('');
 const boxes = computed(() =>
@@ -41,6 +66,9 @@ function edit(source) {
   if (busy.value) return;
   error.value = '';
   notice.value = '';
+  page.value = 0;
+  lines.value = [];
+  issues.value = [];
   draft.value = source
     ? JSON.parse(
         JSON.stringify({
@@ -48,7 +76,7 @@ function edit(source) {
           list_id: source.list_id,
           inbox_id: source.inbox_id,
           offers: source.offers,
-          settings: { ...source.settings, nico: false },
+          settings: { whatsapp_api: 'cloud', ...source.settings, nico: false },
         })
       )
     : {
@@ -61,6 +89,7 @@ function edit(source) {
           minutes: 10,
           benefit: tr('defaultBenefit'),
           nico: false,
+          whatsapp_api: 'cloud',
           invite: {},
           open: {},
           last: {},
@@ -106,6 +135,13 @@ function media(phase) {
   const kind = component(phase, 'HEADER')?.format?.toLowerCase();
   return ['image', 'video', 'document'].includes(kind) ? kind : null;
 }
+function describeError(detail) {
+  const number = Number(detail.match(/^Oferta (\d+):/)?.[1]);
+  if (!number) return detail;
+  page.value = Math.floor((number - 1) / 60);
+  const line = lines.value[number - 1];
+  return line ? tr('sourceLine', { line }) + ' ' + detail : detail;
+}
 async function perform(task, fallback = 'failed') {
   if (busy.value) return;
   error.value = '';
@@ -114,10 +150,30 @@ async function perform(task, fallback = 'failed') {
   try {
     await task();
   } catch (e) {
-    error.value = e.response?.data?.errors?.join(' ') || tr(fallback);
+    const detail = e.response?.data?.errors?.join(' ') || tr(fallback);
+    error.value = draft.value ? describeError(detail) : detail;
   } finally {
     busy.value = false;
+    progress.value = null;
   }
+}
+function addOffer() {
+  draft.value.offers.push(blank());
+  page.value = Math.floor((draft.value.offers.length - 1) / 60);
+}
+function changePage(row, current) {
+  perform(async () => {
+    const { data } = await API.sequences({
+      sequence_id: row.id,
+      page: current,
+    });
+    Object.assign(row, {
+      page: data.page,
+      stages: data.stages,
+      interests: data.interests,
+      stops: data.stops,
+    });
+  });
 }
 function toggleNico(row) {
   perform(async () => {
@@ -140,7 +196,15 @@ function importFile(event) {
   event.target.value = '';
   if (file)
     perform(async () => {
-      draft.value.offers = await calendar(file);
+      issues.value = [];
+      updateProgress('reading', 0, 0);
+      const result = await calendar(file, updateProgress, tr);
+      issues.value = result.issues;
+      if (!issues.value.length) {
+        draft.value.offers = result.offers;
+        lines.value = result.lines;
+        page.value = 0;
+      }
     }, 'invalid');
 }
 async function load() {
@@ -149,9 +213,20 @@ async function load() {
 const refresh = () => perform(load);
 function save(row, index) {
   perform(async () => {
-    const { data } = row
-      ? await API.completeOffer(row.id, index, row.offers[index])
-      : await API.createSequence(draft.value);
+    const result = row
+      ? await API.completeOffer(row.id, index, row.offers[index], row.page)
+      : await prepareCalendar(
+          API,
+          draft.value,
+          updateProgress,
+          draft.value.offers.length > 60 ? crypto.randomUUID() : null,
+          () => mounted
+        );
+    const { data } = result;
+    if (!data) {
+      error.value = describeError(result.error || tr('stillWorking'));
+      return;
+    }
     rows.value = [data, ...rows.value.filter(r => r.id !== data.id)];
     draft.value = null;
     notice.value = tr('saved');
@@ -204,6 +279,18 @@ onMounted(refresh);
       {{ error }}
     </div>
     <div v-if="notice" role="status" class="text-n-teal-11">{{ notice }}</div>
+    <div
+      v-if="progress"
+      role="status"
+      class="sticky top-0 z-10 rounded-lg bg-n-teal-2 p-3"
+    >
+      {{ progress.label }}
+      <progress
+        class="w-full accent-emerald-600"
+        :value="progress.total ? progress.done : undefined"
+        :max="progress.total || 1"
+      />
+    </div>
     <fieldset v-if="draft" class="space-y-4" :disabled="busy">
       <div class="card grid gap-3 md:grid-cols-3">
         <label>
@@ -242,30 +329,60 @@ onMounted(refresh);
           {{ tr('excel') }}
           <input type="file" accept=".xlsx" @change="importFile" />
         </label>
-        <p>{{ tr('columns') }} {{ tr('pending') }}</p>
         <div
-          v-for="(offer, i) in draft.offers"
+          v-if="issues.length"
+          role="alert"
+          class="rounded-lg bg-n-ruby-3 p-3 text-n-ruby-11"
+        >
+          {{ tr('issues', { count: issues.length }) }}
+          <ul>
+            <li v-for="(issue, k) in issues.slice(0, 20)" :key="k">
+              {{ issue }}
+            </li>
+          </ul>
+          <button @click="issues = []">{{ tr('keepCalendar') }}</button>
+        </div>
+        <p>{{ tr('columns') }} {{ tr('pending') }}</p>
+        <p>{{ tr('offerCount', { total: draft.offers.length }) }}</p>
+        <div v-if="draft.offers.length > 60" class="flex items-center gap-2">
+          <button :disabled="busy || !page" @click="page--">
+            {{ tr('previous') }}
+          </button>
+          {{
+            tr('page', {
+              current: page + 1,
+              total: Math.ceil(draft.offers.length / 60),
+            })
+          }}
+          <button
+            :disabled="busy || (page + 1) * 60 >= draft.offers.length"
+            @click="page++"
+          >
+            {{ tr('next') }}
+          </button>
+        </div>
+        <div
+          v-for="{ offer, i } in visible(draft.offers, page)"
           :key="i"
           class="border-t border-n-weak pt-3"
         >
+          <strong>{{ tr('offerNumber', { number: i + 1 }) }}</strong>
           <SequenceOffer :offer="offer" @change="draft.offers[i] = $event" />
           <button
             v-if="draft.offers.length > 1"
             class="mt-2 text-n-ruby-11"
-            @click="draft.offers.splice(i, 1)"
+            @click="removeOffer(i)"
           >
             {{ tr('remove') }}
           </button>
         </div>
-        <button
-          :disabled="draft.offers.length >= 60"
-          @click="draft.offers.push(blank())"
-        >
+        <button :disabled="draft.offers.length >= LIMIT" @click="addOffer()">
           {{ tr('add') }}
         </button>
       </div>
       <div class="card space-y-3">
         <h3>{{ tr('models') }}</h3>
+        <WhatsappApiChoice v-model="draft.settings.whatsapp_api" />
         <p>{{ tr('linkHelp') }}</p>
         <div class="grid gap-4 md:grid-cols-2">
           <label>
@@ -353,6 +470,7 @@ onMounted(refresh);
         <button
           class="primary"
           :disabled="
+            issues.length ||
             !draft.name ||
             !draft.inbox_id ||
             !draft.list_id ||
@@ -371,6 +489,10 @@ onMounted(refresh);
       <article v-for="row in rows" :key="row.id" class="card space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3>{{ row.name }}</h3>
+          <WhatsappApiChoice
+            readonly
+            :model-value="row.settings.whatsapp_api"
+          />
           <button @click="edit(row)">{{ tr('copy') }}</button>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -387,8 +509,29 @@ onMounted(refresh);
           <summary>{{ tr('stops') }} · {{ row.stops.length }}</summary>
           {{ row.stops.join(', ') }}
         </details>
+        <p>{{ tr('offerCount', { total: row.offers.length }) }}</p>
+        <div v-if="row.offers.length > 60" class="flex items-center gap-2">
+          <button
+            :disabled="busy || !row.page"
+            @click="changePage(row, row.page - 1)"
+          >
+            {{ tr('previous') }}
+          </button>
+          {{
+            tr('page', {
+              current: row.page + 1,
+              total: Math.ceil(row.offers.length / 60),
+            })
+          }}
+          <button
+            :disabled="busy || (row.page + 1) * 60 >= row.offers.length"
+            @click="changePage(row, row.page + 1)"
+          >
+            {{ tr('next') }}
+          </button>
+        </div>
         <div
-          v-for="(offer, i) in row.offers"
+          v-for="{ offer, i } in visible(row.offers, row.page)"
           :key="i"
           class="border-t border-n-weak pt-3"
         >

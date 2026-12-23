@@ -31,7 +31,10 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   end
 
   def index
-    campaigns = scope.includes(:steps, :executions, campaign_inboxes: :inbox).order(created_at: :desc)
+    # Unreviewed drafts for large calendars are paged in Sequences. Loading all
+    # 40,000 stages here would block the dashboard before that tab can open.
+    visible = scope.where.not("status = 'draft' AND review_digest IS NULL AND metadata @> ?", { large_calendar: true }.to_json)
+    campaigns = visible.includes(:steps, :executions, campaign_inboxes: :inbox).order(created_at: :desc)
     render json: campaigns.map { |campaign| serialize(campaign) }
   end
 

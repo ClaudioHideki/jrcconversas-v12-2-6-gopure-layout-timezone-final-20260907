@@ -7,14 +7,17 @@ class JrcCampaigns::SequenceBuilder
     @user = user
   end
 
-  def save!
+  def save!(only: nil)
     sequence.transaction do
       unless inbox.channel.is_a?(Channel::Whatsapp) && inbox.channel.provider == 'whatsapp_cloud'
         raise ArgumentError, 'Selecione uma caixa oficial do WhatsApp Cloud.'
       end
 
       sequence.save!
-      sequence.offers.each_with_index { |offer, index| prepare(offer, index) }
+      batches(only) do |indices|
+        prepare_batch(indices)
+        yield indices.last + 1 if block_given?
+      end
     end
   end
 
@@ -24,6 +27,19 @@ class JrcCampaigns::SequenceBuilder
 
   delegate :settings, :inbox, to: :sequence
 
+  def prepare_batch(indices)
+    @batch = JrcCampaigns::SequenceBatch.new if indices.size > 1 && sequence.offers.size > 60
+    indices.each { |index| prepare(sequence.offers.fetch(index), index) }
+    @batch&.flush
+  ensure
+    @batch = nil
+  end
+
+  def batches(only, &)
+    indices = only.nil? ? (0...sequence.offers.length) : [only]
+    indices.each_slice(JrcCampaigns::SequenceImport::SIZE, &)
+  end
+
   def at(date, clock)
     raise ArgumentError, 'Confira os horários (HH:MM).' unless clock.to_s.match?(/\A(?:[01]\d|2[0-3]):[0-5]\d\z/)
 
@@ -31,7 +47,7 @@ class JrcCampaigns::SequenceBuilder
   end
 
   def prepare(offer, index)
-    return if sequence.campaigns.exists?(["metadata ->> 'offer_index' = ?", index.to_s])
+    return if existing_indices.include?(index.to_s)
 
     date = Date.iso8601(offer['date'].to_s)
     start = at(date, offer['start'])
@@ -40,6 +56,14 @@ class JrcCampaigns::SequenceBuilder
     return if offer['product'].blank? || offer['url'].blank?
 
     schedule(offer, index, date, start, finish)
+  rescue Date::Error
+    raise ArgumentError, "Oferta #{index + 1}: data inválida."
+  rescue ArgumentError, ActiveRecord::RecordInvalid => e
+    raise ArgumentError, "Oferta #{index + 1}: #{e.message}"
+  end
+
+  def existing_indices
+    @existing_indices ||= sequence.campaigns.distinct.pluck(Arel.sql("metadata ->> 'offer_index'")).to_set
   end
 
   def schedule(offer, index, date, start, finish)
@@ -79,33 +103,51 @@ class JrcCampaigns::SequenceBuilder
   def stage(offer, index, phase, time, deadline)
     raise ArgumentError, 'Confira a janela da etapa.' if time >= deadline
 
-    campaign = create_campaign(offer, index, phase, time, deadline)
-    campaign.campaign_inboxes.create!(inbox: inbox, position: 0, weight: 1, enabled: true)
-    create_step(campaign, offer, phase)
+    campaign = build_campaign(offer, index, phase, time, deadline)
+    link = JrcCampaigns::CampaignInbox.new(campaign: campaign, inbox: inbox, position: 0, weight: 1, enabled: true)
+    step = build_step(campaign, offer, phase)
+    return @batch.add(campaign, link, step) if @batch
+
+    campaign.save!
+    link.save!
+    step.save!
   end
 
-  def create_campaign(offer, index, phase, time, deadline)
-    sequence.account.jrc_campaigns.create!(
+  def build_campaign(offer, index, phase, time, deadline)
+    JrcCampaigns::Campaign.new(
+      account: sequence.account,
       name: [sequence.name, offer['date'], offer['product'], LABELS.fetch(phase)].join(' · '),
       created_by: user, inbox: inbox, trigger_type: 'scheduled', scheduled_at: time, delivery_channel: 'whatsapp',
       audience_type: 'sanitized_list', audience_config: { sanitized_list_id: sequence.list_id },
-      metadata: { 'sequence_id' => sequence.id, 'offer_index' => index, 'phase' => phase, 'expires_at' => deadline.iso8601 },
+      metadata: stage_metadata(index, phase, deadline),
       delay_min_seconds: 0, delay_max_seconds: 0, recurrence_config: { type: 'none' },
       sending_window: { timezone: ZONE.name, days: (0..6).to_a, start: '00:00', end: '23:59' }
     )
   end
 
-  def create_step(campaign, offer, phase)
-    config = settings[phase].to_h
-    template = Array(inbox.channel.message_templates).find do |item|
+  def stage_metadata(index, phase, deadline)
+    data = { 'sequence_id' => sequence.id, 'offer_index' => index, 'phase' => phase, 'expires_at' => deadline.iso8601 }
+    data['large_calendar'] = true if sequence.offers.length > 60
+    data
+  end
+
+  def selected_template(config)
+    Array(inbox.channel.message_templates).find do |item|
       item['name'] == config['name'] && item['language'] == config['language']
     end
+  end
+
+  def build_step(campaign, offer, phase)
+    config = settings[phase].to_h
+    template = selected_template(config)
     raise ArgumentError, "Selecione o modelo de #{LABELS[phase]}." unless template
 
-    step = campaign.steps.create!(kind: 'template', position: 0, template_name: template['name'],
+    step = JrcCampaigns::Step.new(campaign: campaign, kind: 'template', position: 0, template_name: template['name'],
                                   template_language: template['language'], template_namespace: template['namespace'],
-                                  template_params: { processed_params: parameters(template, offer, phase, config) })
+                                  template_params: { processed_params: parameters(template, offer, phase, config),
+                                                     whatsapp_api: settings['whatsapp_api'] }.compact)
     JrcCampaigns::TemplateConfiguration.new(inbox: inbox, step: step.attributes).validate!
+    step
   end
 
   def parameters(template, offer, phase, config)

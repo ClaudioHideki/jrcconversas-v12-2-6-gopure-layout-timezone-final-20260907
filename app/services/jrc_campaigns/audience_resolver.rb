@@ -209,6 +209,6 @@ class JrcCampaigns::AudienceResolver
   end
 
   def blacklisted_phones
-    @blacklisted_phones ||= account.jrc_campaign_blacklists.pluck(:phone_number).to_set
+    @blacklisted_phones ||= account.jrc_campaign_blacklists.pluck(:phone_number).flat_map { |p| JrcCampaigns::Response.phone_forms(p) }.to_set
   end
 end

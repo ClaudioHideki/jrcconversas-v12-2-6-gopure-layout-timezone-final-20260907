@@ -33,27 +33,28 @@ module JrcCampaigns::DispatchProviders
     campaign.conversation_mode == 'open' ? 'open' : 'pending'
   end
 
-  def promotional_send_blocked?
-    campaign.sequence_expired? || JrcCampaigns::Response.stopped?(campaign.account, recipient.phone_number)
-  end
-
   def send_template(channel, delivery)
     template_info = JrcCampaigns::TemplateConfiguration.new(inbox: inbox, step: step.attributes).payload(renderer: renderer)
 
-    return if defer_for_campaign_state(delivery) || defer_for_send_window(delivery)
+    return if defer_or_skip_promotion(delivery)
 
-    if promotional_send_blocked?
-      @deferred_for_campaign_state = true
-      return skip_delivery(delivery, 'Janela encerrada ou promoções recusadas.')
-    end
+    deliver_template(channel, template_info)
+  end
 
+  def defer_or_skip_promotion(delivery)
+    return true if defer_for_campaign_state(delivery) || defer_for_send_window(delivery)
+
+    return false unless campaign.sequence_expired? || eligibility.safety_rejection_reason.present?
+
+    @deferred_for_campaign_state = true
+    skip_delivery(delivery, 'Janela encerrada ou promoções recusadas.')
+    true
+  end
+
+  def deliver_template(channel, template_info)
     proxy = JrcCampaigns::ProviderMessageProxy.new(kind: 'text', body: '')
     @provider_attempted = true
-    external_id = channel.send_template(
-      recipient.phone_number,
-      template_info,
-      proxy
-    )
+    external_id = JrcCampaigns::TemplateRoute.deliver(channel, recipient.phone_number, template_info, proxy)
     raise proxy.external_error if external_id.blank? && proxy.external_error.present?
 
     external_id
@@ -73,7 +74,7 @@ module JrcCampaigns::DispatchProviders
       media_url: effective_value('media_url', step.media_url),
       file_name: effective_value('file_name', step.file_name)
     )
-    return if defer_for_campaign_state(delivery) || defer_for_send_window(delivery)
+    return if defer_or_skip_promotion(delivery)
 
     @provider_attempted = true
     external_id = channel.send_message(recipient.phone_number, proxy)

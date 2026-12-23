@@ -31,6 +31,10 @@ Nenhuma execução funcional é iniciada por este bootstrap. As frentes já em a
 
 ## Concluído (Done)
 
+- [x] Escolha entre Cloud API, Automático e Marketing Messages API nos templates de campanhas e sequências. Cloud permanece como padrão. Confirmação de habilitação por caixa antes da rota de marketing, sem repetir o envio após erro. Validação local com Meta simulada, 121 testes da interface e 300 exemplos de backend aprovados, com 72 verificações repetidas após refatoração. Sem envio real, publicação ou deploy.
+
+- [x] Calendário de Sequências com até 10.000 ofertas, lotes de 100, progresso e diagnóstico por linha. Validação local com dados sintéticos em Docker e Node, 112 testes de interface e 268 exemplos de backend aprovados. Carga de 10.000 ofertas com duas etapas, quatro etapas em 101 ofertas e reversão por erro no segundo lote. Sem disparo ou deploy.
+
 - NICO consulta orientações aprovadas no assistente interno. Nas campanhas, usa somente respostas públicas comerciais compatíveis com a pergunta e preserva os controles da oferta. Validação local com provedor simulado, sem deploy.
 
 - [x] Sequências de campanhas em ambiente local. Calendário, rascunhos, confirmação de interesse por oferta e recusas automáticas por conta. Ver [ADR 0022](docs/adr/0022-sequencias-de-campanhas.md). Sem publicação ou deploy.
@@ -97,3 +101,7 @@ A implementação, testes locais e limitações estão registrados em [docs/qa/g
 
 - [x] WhatsApp templates: restore four InboxPolicy permissions and check routed actions. Verified 23 policy/request examples, campaign and send regressions, Chrome with 17 synthetic templates and 7 teams (mock provider).
 - [x] NICO: fontes administrativas por conta, revisão, substituição com histórico, expiração e exclusão. Respostas públicas separadas para campanhas. Testes isolados, sem deploy.
+
+### 23/12/2026 — Recusa de promoções no WhatsApp
+- Campanhas individuais e testes com referência agora registram bloqueio por conta sem NICO. Sequências preservam o histórico. A fila revalida o bloqueio antes do envio.
+- Regressão local com provedor simulado (303 exemplos), rodada focada (7 exemplos) e RuboCop em cinco arquivos sem falhas. Sem deploy ou disparo real.

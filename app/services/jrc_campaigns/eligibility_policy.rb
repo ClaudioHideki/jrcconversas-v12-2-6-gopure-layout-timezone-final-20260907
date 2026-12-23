@@ -13,7 +13,7 @@ class JrcCampaigns::EligibilityPolicy
 
   def safety_rejection_reason
     return 'Telefone inválido.' unless phone_number.match?(/\A\+[1-9]\d{7,14}\z/)
-    return 'Destinatário na blacklist.' if account.jrc_campaign_blacklists.exists?(phone_number: phone_number)
+    return 'Destinatário na blacklist.' if account.jrc_campaign_blacklists.exists?(phone_number: JrcCampaigns::Response.phone_forms(phone_number))
     return 'Promoções recusadas.' if JrcCampaigns::Response.stopped?(account, phone_number)
     return 'Contato bloqueado.' if blocked?
 

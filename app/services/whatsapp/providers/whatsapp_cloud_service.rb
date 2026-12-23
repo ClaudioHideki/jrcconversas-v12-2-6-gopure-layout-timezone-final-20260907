@@ -1,4 +1,6 @@
 class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseService
+  include Whatsapp::Providers::CloudAttachments
+
   def send_message(phone_number, message)
     @message = message
 
@@ -12,6 +14,14 @@ class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseServi
   end
 
   def send_template(phone_number, template_info, message)
+    post_template(phone_number, template_info, message, 'messages')
+  end
+
+  def send_marketing_template(phone_number, template_info, message)
+    post_template(phone_number, template_info, message, 'marketing_messages')
+  end
+
+  def post_template(phone_number, template_info, message, endpoint)
     template_body = template_body_parameters(template_info)
 
     request_body = {
@@ -24,13 +34,15 @@ class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseServi
     }
 
     response = HTTParty.post(
-      "#{phone_id_path}/messages",
+      "#{phone_id_path}/#{endpoint}",
       headers: api_headers,
       body: request_body.to_json
     )
 
     process_response(response, message)
   end
+
+  private :post_template
 
   def sync_templates
     Whatsapp::TemplateSyncService.new(whatsapp_channel).call
@@ -45,12 +57,10 @@ class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseServi
       query[:after] = cursor if cursor.present?
       response = HTTParty.get("#{business_account_path}/message_templates", headers: api_headers, query: query, timeout: 20)
       data = response.parsed_response
-      unless response.success? && data.is_a?(Hash) && data['data'].is_a?(Array)
-        raise Whatsapp::TemplateSyncService::Error, 'Provider template request failed'
-      end
+      raise Whatsapp::TemplateSyncService::Error, 'Provider template request failed' unless valid_catalog_page?(response, data)
 
       templates.concat(data['data'])
-      return templates unless data.dig('paging', 'next').present?
+      return templates if data.dig('paging', 'next').blank?
 
       cursor = data.dig('paging', 'cursors', 'after')
       raise Whatsapp::TemplateSyncService::Error, 'Invalid pagination cursor' if cursor.blank? || seen_cursors.include?(cursor)
@@ -100,6 +110,10 @@ class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseServi
   end
 
   private
+
+  def valid_catalog_page?(response, data)
+    response.success? && data.is_a?(Hash) && data['data'].is_a?(Array)
+  end
 
   # Only saves dropping the embedded_signup source marker are transfer attempts; creation/rotation failures are setup errors. Returns false.
   def log_transfer_failure(check, response)
@@ -168,71 +182,6 @@ class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseServi
   def error_message(response)
     # https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes/#sample-response
     response.parsed_response.dig('error', 'message') if response.parsed_response.is_a?(Hash)
-  end
-
-  def voice_message?(type, attachment)
-    type == 'audio' && attachment.meta&.dig('is_voice_message') && attachment.file.content_type == 'audio/ogg'
-  end
-
-  # Marcel gem may re-detect OGG/Opus files as audio/opus after ActiveStorage
-  # blob attachment, but WhatsApp Cloud API requires audio/ogg content type
-  # for voice messages. Normalize so the download URL serves the correct
-  # Content-Type header. No-op when the frontend already uploads as audio/ogg.
-  def normalize_opus_content_type(attachment)
-    return unless attachment.file.attached?
-
-    blob = attachment.file.blob
-    return unless blob.content_type == 'audio/opus'
-
-    return if blob.update(content_type: 'audio/ogg')
-
-    Rails.logger.error("Failed to normalize blob #{blob.id} content_type from audio/opus to audio/ogg")
-  end
-
-  def build_attachment_content(type, attachment, message)
-    protected_blob = attachment.file.attached? && JrcServiceDesk::ProtectedBlobAccess.new(blob: attachment.file.blob, user: nil).protected?
-    if protected_blob
-      media_id = upload_protected_media(attachment, message)
-      return unless media_id
-
-      type_content = { 'id' => media_id }
-    else
-      type_content = { 'link' => attachment.download_url }
-    end
-    type_content['caption'] = message.outgoing_content unless %w[audio sticker].include?(type)
-    type_content['filename'] = attachment.file.filename if type == 'document'
-    type_content['voice'] = true if voice_message?(type, attachment)
-    type_content
-  end
-
-  # Meta's native /media multipart contract keeps protected bytes out of bearer
-  # storage URLs. Ordinary attachments retain the existing link transport.
-  def upload_protected_media(attachment, message)
-    return protected_upload_failed(message) if message.private? || (!message.outgoing? && !message.template?)
-
-    JrcServiceDesk::OutboundAttachments.authorize_message!(message)
-    blob = attachment.file.blob
-    response = blob.open do |file|
-      connection = Faraday.new(request: { open_timeout: 10, timeout: 30 }) { |client| client.request :multipart }
-      connection.post("#{phone_id_path}/media", {
-                        messaging_product: 'whatsapp', type: blob.content_type,
-                        file: Faraday::Multipart::FilePart.new(file, blob.content_type, blob.filename.to_s)
-                      }) do |request|
-        request.headers['Authorization'] = api_headers.fetch('Authorization')
-      end
-    end
-    result = JSON.parse(response.body) if response.success?
-    media_id = result['id'] if result.is_a?(Hash)
-    return media_id if media_id.is_a?(String) && media_id.present?
-
-    protected_upload_failed(message)
-  rescue Pundit::NotAuthorizedError, Faraday::Error, JSON::ParserError, ActiveStorage::FileNotFoundError, ActiveStorage::IntegrityError
-    protected_upload_failed(message)
-  end
-
-  def protected_upload_failed(message)
-    message.update!(status: :failed, external_error: 'Protected Service Desk media upload failed or access was revoked; check the channel before retrying')
-    nil
   end
 
   def template_body_parameters(template_info)

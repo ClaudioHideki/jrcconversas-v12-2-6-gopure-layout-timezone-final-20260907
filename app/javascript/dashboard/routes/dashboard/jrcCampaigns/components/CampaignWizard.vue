@@ -2,6 +2,7 @@
 import { testStatus } from '../testStatus';
 import { zonedTimeToUtc, formatInTimeZone } from 'date-fns-tz';
 import MetaTestHistory from './MetaTestHistory.vue';
+import WhatsappApiChoice from './WhatsappApiChoice.vue';
 import MetaTemplateEditor from './MetaTemplateEditor.vue';
 import {
   variables,
@@ -121,6 +122,7 @@ const defaultMessage = (kind = 'template') => ({
 });
 
 const form = reactive({
+  whatsappApi: 'cloud',
   name: '',
   delivery_channel: 'whatsapp',
   audience_type: 'all_contacts',
@@ -939,6 +941,18 @@ const syncAdvancedParams = message => {
   );
   message.advancedOpen = !message.advancedOpen;
 };
+function deliveryParams(message) {
+  const params = buildTemplateParams(message);
+  delete params.whatsapp_api;
+  if (
+    message.kind === 'template' &&
+    isCloudOnly.value &&
+    form.whatsappApi !== 'cloud'
+  ) {
+    params.whatsapp_api = form.whatsappApi;
+  }
+  return params;
+}
 const serializeStep = (message, position = 0) => ({
   id: message.id,
   position,
@@ -951,7 +965,7 @@ const serializeStep = (message, position = 0) => ({
   template_name: message.template_name,
   template_namespace: message.template_namespace,
   template_language: message.template_language,
-  template_params: buildTemplateParams(message),
+  template_params: deliveryParams(message),
   inbox_overrides: message.inbox_overrides || {},
   delay_after_seconds: Number(message.delay_after_seconds) || 0,
   only_if_no_reply: Boolean(message.only_if_no_reply),
@@ -1404,6 +1418,9 @@ const hydrate = campaign => {
   form.inboxLinks = (campaign.campaign_inboxes || []).map(item => ({
     ...item,
   }));
+  form.whatsappApi =
+    campaign.steps?.find(step => step.kind === 'template')?.template_params
+      ?.whatsapp_api || 'cloud';
   form.rotation_mode = campaign.rotation_mode || 'round_robin';
   form.delay_min_seconds = campaign.delay_min_seconds ?? 5;
   form.delay_max_seconds = campaign.delay_max_seconds ?? 20;
@@ -1475,6 +1492,7 @@ watch(
     if (previous === undefined || value === previous) return;
     form.inboxLinks = [];
     form.audience_config.inbox_ids = [];
+    form.whatsappApi = 'cloud';
     form.steps = [defaultMessage(value === 'email' ? 'email' : 'template')];
     form.conversation_mode = value === 'email' ? 'pending' : 'reply_only';
     activeMessageIndex.value = 0;
@@ -2483,6 +2501,10 @@ watch(
                   </div>
                 </article>
               </div>
+              <WhatsappApiChoice
+                v-if="isCloudOnly"
+                v-model="form.whatsappApi"
+              />
               <div
                 v-if="isCloudOnly"
                 class="rounded-xl border border-n-blue-6 bg-n-blue-2 p-4"
@@ -3481,6 +3503,17 @@ watch(
                       icon: 'i-lucide-messages-square',
                       title: $t('JRC_CAMPAIGNS.WIZARD.REVIEW_MESSAGES'),
                       lines: [
+                        ...(isCloudOnly &&
+                        form.steps.some(step => step.kind === 'template')
+                          ? [
+                              $t('JRC_CAMPAIGNS.WHATSAPP_API.LABEL') +
+                                ' · ' +
+                                $t(
+                                  'JRC_CAMPAIGNS.WHATSAPP_API.' +
+                                    form.whatsappApi.toUpperCase()
+                                ),
+                            ]
+                          : []),
                         $t('JRC_CAMPAIGNS.WIZARD.REVIEW_SEQUENCE', {
                           count: form.steps.length,
                         }),

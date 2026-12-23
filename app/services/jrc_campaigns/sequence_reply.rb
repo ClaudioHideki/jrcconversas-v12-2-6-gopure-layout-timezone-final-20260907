@@ -19,8 +19,7 @@ class JrcCampaigns::SequenceReply
 
     return unless account.feature_enabled?('jrc_campaigns')
 
-    recipient = origin(sender_phones, stop)
-    track(recipient, recipient.phone_number, stop) if recipient
+    handle_reply(stop)
   end
 
   private
@@ -28,6 +27,13 @@ class JrcCampaigns::SequenceReply
   attr_reader :message, :payload
 
   delegate :account, to: :message
+
+  def handle_reply(stop)
+    return true if stop && stop_test_delivery
+
+    recipient = origin(sender_phones, stop)
+    track(recipient, recipient.phone_number, stop) if recipient
+  end
 
   def incoming?
     message&.persisted? && message.incoming?
@@ -63,6 +69,11 @@ class JrcCampaigns::SequenceReply
   end
 
   def track(recipient, phone, stop)
+    if stop && !recipient.campaign.sequence_stage?
+      record_individual_stop(phone, campaign_stop_id: recipient.campaign_id)
+      return mark_reply(recipient)
+    end
+
     meta = recipient.campaign.metadata
     sequence = JrcCampaigns::Sequence.find_by!(account: account, id: meta.fetch('sequence_id'))
     index = meta.fetch('offer_index')
@@ -71,15 +82,42 @@ class JrcCampaigns::SequenceReply
     account.with_lock do
       record(sequence, recipient, index, phone, stop)
     end
+    mark_reply(recipient)
+  end
+
+  def mark_reply(recipient)
     JrcCampaigns::ReplyTrackerService.call(
       contact: message.conversation.contact, inbox: message.inbox, conversation: message.conversation, exact_recipient: recipient
     )
     true
   end
 
+  def stop_test_delivery
+    reference = payload.dig(:context, :id)
+    return false if reference.blank?
+
+    test = JrcCampaigns::TestDelivery.find_by(account: account, inbox: message.inbox, external_id: reference, phone_number: sender_phones)
+    return false unless test
+
+    record_individual_stop(test.phone_number, campaign_test_stop_id: test.id)
+    true
+  end
+
+  def record_individual_stop(phone, attributes)
+    account.with_lock do
+      forms = JrcCampaigns::Response.phone_forms(phone)
+      next if account.jrc_campaign_blacklists.exists?(phone_number: forms) || JrcCampaigns::Response.stopped?(account, phone)
+
+      reply = withdraw(phone, 'campaign')
+      message.conversation.messages.create!(account: account, inbox: message.inbox, message_type: :outgoing, content: reply,
+                                            additional_attributes: attributes)
+    end
+  end
+
   def origin(phone, stop)
-    scope = JrcCampaigns::Recipient.where(inbox: message.inbox, phone_number: phone,
-                                          campaign: account.jrc_campaigns.where("metadata ->> 'sequence_id' IS NOT NULL"))
+    campaigns = account.jrc_campaigns.where(delivery_channel: 'whatsapp')
+    campaigns = campaigns.where("metadata ->> 'sequence_id' IS NOT NULL") unless stop
+    scope = JrcCampaigns::Recipient.where(inbox: message.inbox, phone_number: phone, campaign: campaigns)
     reference = payload.dig(:context, :id)
     if reference.present?
       delivery = JrcCampaigns::Delivery.where(inbox: message.inbox, recipient: scope, external_id: reference).where.not(sent_at: nil).first
@@ -105,9 +143,9 @@ class JrcCampaigns::SequenceReply
                                           additional_attributes: attributes)
   end
 
-  def withdraw(phone)
+  def withdraw(phone, source = 'sequence')
     account.jrc_campaign_blacklists.find_or_create_by!(phone_number: phone) do |row|
-      row.source = 'sequence'
+      row.source = source
       row.reason = 'Parar promoções'
     end
     'Tudo certo! Você saiu da lista de promoções da GoPure.'

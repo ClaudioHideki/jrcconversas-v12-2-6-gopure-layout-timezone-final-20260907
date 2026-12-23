@@ -1,66 +1,22 @@
 require 'digest'
 
 class JrcCampaigns::OfficialTestService
-  def initialize(inbox:, user:, phone_number:, step:, renderer:, idempotency_key:, operator_confirmed:)
+  def initialize(inbox:, user:, phone_number:, step:, **options)
     @inbox = inbox
     @user = user
     @phone = phone_number
     @step = step
-    @renderer = renderer
-    @key = idempotency_key
-    @confirmed = operator_confirmed
+    @renderer = options.fetch(:renderer)
+    @key = options.fetch(:idempotency_key)
+    @confirmed = options.fetch(:operator_confirmed)
   end
 
   def perform
     @created = false
-    raise ArgumentError, 'Teste oficial exige uma caixa Channel::Whatsapp.' unless @inbox.channel_type == 'Channel::Whatsapp'
-
-    JrcCampaigns::OfficialMetaRoute.assert!(@inbox)
     @attempted = false
-    raise ArgumentError, 'Confirme explicitamente o remetente e destinatário do teste.' unless @confirmed == true
-    raise ArgumentError, 'Chave UUID de idempotência obrigatória.' unless @key.to_s.match?(/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i)
-
-    account.with_lock do
-      @delivery = JrcCampaigns::TestDelivery.find_by(account: account, idempotency_key: @key)
-      if @delivery
-        unless @delivery.payload_digest == digest && @delivery.requested_by_id == @user.id
-          raise ArgumentError,
-                'Identificador já usado em outro teste.'
-        end
-
-        return result
-      end
-      eligibility!
-      @delivery = JrcCampaigns::TestDelivery.create!(account: account, inbox: @inbox, requested_by: @user, phone_number: @phone,
-                                                     idempotency_key: @key, payload_digest: digest, status: 'sending',
-                                                     metadata: { 'connector' => 'official', 'template' => @step['template_name'],
-                                                                 'language' => @step['template_language'], 'step' => @step })
-      @created = true
-    end
-    info = JrcCampaigns::TemplateConfiguration.new(inbox: @inbox, step: @step).payload(renderer: @renderer) if @step['kind'] == 'template'
-    proxy = JrcCampaigns::ProviderMessageProxy.new(kind: @step['kind'], body: @renderer.render(@step['body']),
-                                                   media_url: @step['media_url'], file_name: @step['file_name'])
-    eligibility!
-    @attempted = true
-    external_id = if info
-                    @inbox.channel.send_template(@phone, info, proxy)
-                  else
-                    @inbox.channel.send_message(@phone, proxy)
-                  end
-    if external_id.blank?
-      failed = proxy.status.to_s == 'failed'
-      @delivery.update!(status: failed ? 'failed' : 'unknown', failed_at: failed ? Time.current : nil,
-                        error_code: proxy.provider_response.to_h.dig('error', 'code'),
-                        metadata: @delivery.metadata.merge('provider_response' => proxy.provider_response.to_h),
-                        error_message: proxy.external_error.presence || 'Resultado desconhecido.')
-    else
-      held = proxy.provider_response.to_h['message_status'] == 'held_for_quality_assessment'
-      @delivery.with_lock do
-        @delivery.update!(external_id: external_id, accepted_at: Time.current, status: held ? 'held' : 'accepted',
-                          metadata: @delivery.metadata.merge('provider_response' => proxy.provider_response.to_h))
-      end
-      JrcCampaigns::MetaStatusService.replay(inbox: @inbox, external_id: external_id)
-    end
+    validate_request!
+    reserve_delivery!
+    deliver! if @created
     result
   rescue StandardError => e
     raise unless @created
@@ -74,6 +30,68 @@ class JrcCampaigns::OfficialTestService
   end
 
   private
+
+  def validate_request!
+    raise ArgumentError, 'Teste oficial exige uma caixa Channel::Whatsapp.' unless @inbox.channel_type == 'Channel::Whatsapp'
+
+    JrcCampaigns::OfficialMetaRoute.assert!(@inbox)
+    raise ArgumentError, 'Confirme explicitamente o remetente e destinatário do teste.' unless @confirmed == true
+    raise ArgumentError, 'Chave UUID de idempotência obrigatória.' unless @key.to_s.match?(/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i)
+  end
+
+  def reserve_delivery!
+    account.with_lock do
+      @delivery = JrcCampaigns::TestDelivery.find_by(account: account, idempotency_key: @key)
+      if @delivery
+        unless @delivery.payload_digest == digest && @delivery.requested_by_id == @user.id
+          raise ArgumentError,
+                'Identificador já usado em outro teste.'
+        end
+
+        next
+      end
+
+      eligibility!
+      @delivery = JrcCampaigns::TestDelivery.create!(account: account, inbox: @inbox, requested_by: @user, phone_number: @phone,
+                                                     idempotency_key: @key, payload_digest: digest, status: 'sending',
+                                                     metadata: { 'connector' => 'official', 'template' => @step['template_name'],
+                                                                 'language' => @step['template_language'], 'step' => @step })
+      @created = true
+    end
+  end
+
+  def deliver!
+    info = JrcCampaigns::TemplateConfiguration.new(inbox: @inbox, step: @step).payload(renderer: @renderer) if @step['kind'] == 'template'
+    proxy = JrcCampaigns::ProviderMessageProxy.new(kind: @step['kind'], body: @renderer.render(@step['body']),
+                                                   media_url: @step['media_url'], file_name: @step['file_name'])
+    eligibility!
+    @attempted = true
+    external_id = if info
+                    JrcCampaigns::TemplateRoute.deliver(@inbox.channel, @phone, info, proxy)
+                  else
+                    @inbox.channel.send_message(@phone, proxy)
+                  end
+    return record_failure(proxy) if external_id.blank?
+
+    record_acceptance(proxy, external_id)
+  end
+
+  def record_failure(proxy)
+    failed = proxy.status.to_s == 'failed'
+    @delivery.update!(status: failed ? 'failed' : 'unknown', failed_at: failed ? Time.current : nil,
+                      error_code: proxy.provider_response.to_h.dig('error', 'code'),
+                      metadata: @delivery.metadata.merge('provider_response' => proxy.provider_response.to_h),
+                      error_message: proxy.external_error.presence || 'Resultado desconhecido.')
+  end
+
+  def record_acceptance(proxy, external_id)
+    held = proxy.provider_response.to_h['message_status'] == 'held_for_quality_assessment'
+    @delivery.with_lock do
+      @delivery.update!(external_id: external_id, accepted_at: Time.current, status: held ? 'held' : 'accepted',
+                        metadata: @delivery.metadata.merge('provider_response' => proxy.provider_response.to_h))
+    end
+    JrcCampaigns::MetaStatusService.replay(inbox: @inbox, external_id: external_id)
+  end
 
   def account
     @inbox.account

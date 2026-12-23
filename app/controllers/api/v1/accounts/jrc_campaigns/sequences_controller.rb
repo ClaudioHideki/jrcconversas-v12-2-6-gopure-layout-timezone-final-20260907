@@ -5,6 +5,9 @@ class Api::V1::Accounts::JrcCampaigns::SequencesController < Api::V1::Accounts::
   end
 
   def index
+    return render json: import(params[:upload]).status if params[:upload]
+    return render json: serialize(sequences.find(params[:sequence_id])) if params[:sequence_id]
+
     render json: sequences.order(id: :desc).map { |sequence| serialize(sequence) }
   end
 
@@ -24,6 +27,8 @@ class Api::V1::Accounts::JrcCampaigns::SequencesController < Api::V1::Accounts::
     sequence = sequences.new(name: data.require(:name).strip, inbox: Current.account.inboxes.find(data.require(:inbox_id)),
                              list: Current.account.jrc_campaign_sanitized_lists.find(data.require(:list_id)),
                              settings: settings_params(data), offers: offers_params(data))
+    return receive_batch(sequence, data.require(:batch)) if data[:batch]
+
     JrcCampaigns::SequenceBuilder.new(sequence, Current.user).save!
     render json: serialize(sequence), status: :created
   end
@@ -32,21 +37,32 @@ class Api::V1::Accounts::JrcCampaigns::SequencesController < Api::V1::Accounts::
     sequence = sequences.find(params[:id])
     sequence.with_lock do
       complete_offer(sequence)
-      JrcCampaigns::SequenceBuilder.new(sequence, Current.user).save!
+      JrcCampaigns::SequenceBuilder.new(sequence, Current.user).save!(only: Integer(params[:index].to_s, 10))
     end
     render json: serialize(sequence)
   end
 
   private
 
+  def import(id)
+    JrcCampaigns::SequenceImport.new(Current.account.id, Current.user.id, id)
+  end
+
+  def receive_batch(sequence, batch)
+    raise ArgumentError, 'Lote inválido.' unless batch.is_a?(ActionController::Parameters)
+
+    result = import(batch.require(:id)).receive(sequence, batch.require(:offset), batch.require(:total))
+    render json: result, status: :accepted
+  end
+
   def settings_params(data)
     fields = [:name, :language, :asset] + (1..10).map { |i| "v#{i}" }
-    data.require(:settings).permit(:time, :minutes, :benefit, :nico, invite: fields, open: fields, last: fields, live: fields).to_h
+    data.require(:settings).permit(:time, :minutes, :benefit, :nico, :whatsapp_api, invite: fields, open: fields, last: fields, live: fields).to_h
   end
 
   def offers_params(data)
     offers = data.require(:offers)
-    raise ArgumentError, 'Calendário inválido.' unless offers.is_a?(Array) && offers.size.between?(1, 60)
+    raise ArgumentError, 'Informe entre 1 e 10.000 ofertas.' unless offers.is_a?(Array) && offers.size.between?(1, JrcCampaigns::Sequence::LIMIT)
 
     offers.map { |row| offer_params(row) }
   end
@@ -77,10 +93,16 @@ class Api::V1::Accounts::JrcCampaigns::SequencesController < Api::V1::Accounts::
   end
 
   def serialize(sequence)
-    stages = sequence.campaigns.order(:scheduled_at).map { |stage| stage_json(stage) }
+    page, range = calendar_page(sequence)
+    stages = sequence.campaigns.where("metadata ->> 'offer_index' IN (?)", range.map(&:to_s)).order(:scheduled_at).map { |stage| stage_json(stage) }
     sequence.as_json(only: %i[id name settings offers inbox_id list_id]).merge(
-      stages: stages, interests: sequence.interested(0...sequence.offers.size).pluck(:offer_index, :phone),
+      page: page, stages: stages, interests: sequence.interested(range).pluck(:offer_index, :phone),
       stops: sequence.responses.where(kind: 'stop').pluck(:phone)
     )
+  end
+
+  def calendar_page(sequence)
+    page = params[:page].to_i.clamp(0, (sequence.offers.length - 1) / 60)
+    [page, (page * 60)...[(page * 60) + 60, sequence.offers.length].min]
   end
 end

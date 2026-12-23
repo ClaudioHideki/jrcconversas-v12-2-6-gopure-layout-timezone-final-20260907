@@ -6,7 +6,8 @@ class JrcCampaigns::Sequence < ApplicationRecord
   belongs_to :list, class_name: 'JrcCampaigns::SanitizedList'
   has_many :responses, class_name: 'JrcCampaigns::Response', dependent: :destroy
   validates :name, presence: true, uniqueness: { scope: :account_id }
-  validates :offers, length: { in: 1..60 }
+  LIMIT = 10_000
+  validates :offers, length: { in: 1..LIMIT }
   validate :same_account
 
   def campaigns
