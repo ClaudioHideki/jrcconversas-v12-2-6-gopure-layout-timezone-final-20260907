@@ -198,7 +198,7 @@ end
 ROOT = File.expand_path('../../..', __dir__)
 %w[conversation_window_service template_catalog_service template_parameter_converter_service
    outgoing_message_guard populate_template_parameters_service template_processor_service
-   template_sync_service cloud_api_endpoint graph_api_version providers/base_service providers/whatsapp_cloud_service
+   template_sync_service cloud_api_endpoint graph_api_version providers/base_service providers/cloud_attachments providers/whatsapp_cloud_service
    providers/whatsapp_360_dialog_service incoming_campaign_status incoming_message_base_service].each do |file|
   require File.join(ROOT, 'app/services/whatsapp', "#{file}.rb")
 end
