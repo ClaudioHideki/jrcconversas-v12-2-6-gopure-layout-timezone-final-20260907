@@ -538,6 +538,7 @@ const estimatedMessageCount = computed(
   () => eligibleCount.value * form.steps.length
 );
 const rateRange = computed(() => {
+  if (isCloudOnly.value) return t('JRC_CAMPAIGNS.WIZARD.CLOUD_DURATION');
   const minDelay = Number(form.delay_min_seconds);
   const maxDelay = Number(form.delay_max_seconds);
   const slow = maxDelay > 0 ? Math.floor(3600 / maxDelay) : null;
@@ -3492,10 +3493,12 @@ watch(
                         $t('JRC_CAMPAIGNS.WIZARD.REVIEW_BOXES', {
                           count: form.inboxLinks.length,
                         }),
-                        $t('JRC_CAMPAIGNS.WIZARD.REVIEW_INTERVAL', {
-                          min: form.delay_min_seconds,
-                          max: form.delay_max_seconds,
-                        }),
+                        isCloudOnly
+                          ? $t('JRC_CAMPAIGNS.WIZARD.CLOUD_PACING_HELP')
+                          : $t('JRC_CAMPAIGNS.WIZARD.REVIEW_INTERVAL', {
+                              min: form.delay_min_seconds,
+                              max: form.delay_max_seconds,
+                            }),
                         `${form.sending_window.start}–${form.sending_window.end} · ${selectedDaysLabel}`,
                       ],
                     },

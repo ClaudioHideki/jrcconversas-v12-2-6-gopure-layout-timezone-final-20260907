@@ -36,19 +36,19 @@ class JrcCampaigns::ApprovalService
 
       check_sequence_time!
 
-      campaign.update!(approved_by: user, approved_at: Time.current, approval_expires_at: 48.hours.from_now, approved_digest: campaign.review_digest)
+      campaign.update!(approved_by: user, approved_at: Time.current, approval_expires_at: approval_deadline, approved_digest: campaign.review_digest)
     end
   end
 
   def valid?
-    campaign.approved_by_id.present? && campaign.approved_at.present? && campaign.approval_expires_at&.future? &&
+    campaign.approved_by_id.present? && campaign.approved_at.present? && approval_covers_start? &&
       campaign.approved_digest.present? && campaign.approved_digest == campaign.review_digest && current_review?
   end
 
   def ensure_valid!
     reject!('A janela da oferta terminou.') if campaign.sequence_expired?
     campaign.ensure_sender_compatibility!
-    reject!('A campanha exige aprovação humana válida. Revise e aprove novamente; a validade é de 48 horas.') unless valid?
+    reject!('A campanha exige aprovação humana válida. Revise e aprove novamente.') unless valid?
   end
 
   private
@@ -69,7 +69,21 @@ class JrcCampaigns::ApprovalService
     return unless campaign.sequence_stage?
 
     reject!('A janela desta etapa terminou.') if campaign.sequence_expired?
-    reject!('Aprove nas 48 horas anteriores à etapa.') if campaign.scheduled_at >= 48.hours.from_now
+  end
+
+  def approval_covers_start?
+    expiry = campaign.approval_expires_at
+    return false unless expiry&.future?
+
+    campaign.trigger_type != 'scheduled' || (campaign.scheduled_at.present? && expiry > campaign.scheduled_at)
+  end
+
+  def approval_deadline
+    start = campaign.scheduled_at if campaign.trigger_type == 'scheduled'
+    deadline = [Time.current, start].compact.max + 48.hours
+    return deadline unless campaign.sequence_stage?
+
+    [deadline, Time.iso8601(campaign.metadata.fetch('expires_at'))].min
   end
 
   def current_review?

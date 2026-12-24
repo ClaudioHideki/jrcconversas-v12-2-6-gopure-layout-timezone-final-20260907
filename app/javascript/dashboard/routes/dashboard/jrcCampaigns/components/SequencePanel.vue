@@ -248,8 +248,6 @@ function review(stage) {
     emit('review', stage);
   }
 }
-const early = stage =>
-  Date.parse(stage.scheduled_at) >= Date.now() + 48 * 3600000;
 function launch(stage) {
   if (future(stage) || window.confirm(tr('confirm'))) emit('launch', stage);
 }
@@ -581,7 +579,6 @@ onMounted(refresh);
               <div class="ms-auto flex flex-wrap gap-2">
                 <template v-if="['draft', 'scheduled'].includes(stage.status)">
                   <span v-if="stage.expired">{{ tr('expired') }}</span>
-                  <span v-else-if="early(stage)">{{ tr('later') }}</span>
                   <span
                     v-else-if="
                       stage.phase !== 'invite' && !people(row, i).length

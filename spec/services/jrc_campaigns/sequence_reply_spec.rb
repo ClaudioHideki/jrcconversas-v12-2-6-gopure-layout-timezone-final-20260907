@@ -26,6 +26,65 @@ RSpec.describe JrcCampaigns::SequenceReply do
     campaign.approve!(admin, campaign.review_digest)
   end
 
+  def schedule_offer(at)
+    campaign.update!(trigger_type: 'scheduled', scheduled_at: at)
+    campaign.request_review!
+    campaign.approve!(admin, campaign.review_digest)
+    campaign.launch!
+  end
+
+  it 'schedules ahead, honors a later quick reply and skips only the blocked destination' do
+    recipient = sent_recipient
+    future = campaign.dup
+    at = 7.days.from_now
+    future.update!(name: 'Scheduled', status: 'draft', trigger_type: 'scheduled', scheduled_at: at)
+    future.steps.create!(kind: 'template', position: 0, template_name: 'approved', template_language: 'pt_BR')
+    future.request_review!
+    future.approve!(admin, future.review_digest)
+    future.launch!
+    expect(future.reload.approval_expires_at).to eq(at + 48.hours)
+    expect(future).to be_scheduled
+    expect(future.executions).to be_empty
+    stop_message(contacts.first, recipient.phone_number).perform
+    expect(account.jrc_campaign_blacklists.exists?(phone_number: recipient.phone_number)).to be(true)
+
+    travel 7.days
+    JrcCampaigns::LaunchJob.perform_now(future.id, at.to_i)
+    rows = future.reload.latest_execution.recipients
+    blocked = rows.find_by!(contact: contacts.first)
+    JrcCampaigns::DispatchStepService.new(recipient: blocked, step: future.steps.first).perform
+    expect(blocked.reload.status).to eq('skipped')
+    expect(rows.find_by!(contact: contacts.second).status).to eq('queued')
+    expect(WebMock).not_to have_requested(:post, /graph.facebook.com/)
+  end
+
+  it 'never starts an overdue scheduled draft immediately' do
+    expect { schedule_offer(1.hour.ago) }.to raise_error(ActiveRecord::RecordInvalid)
+    expect(campaign.reload.status).to eq('draft')
+    expect(campaign.executions).to be_empty
+  end
+
+  it 'rejects an initial slot outside the window instead of moving to the next day' do
+    campaign.update!(sending_window: campaign.sending_window.merge('end' => '14:00'))
+    expect { schedule_offer(4.days.from_now) }.to raise_error(ActiveRecord::RecordInvalid)
+    expect(campaign.reload.status).to eq('draft')
+  end
+
+  it 'caps advance approval at the end of the offer' do
+    at = 5.days.from_now
+    campaign.update!(metadata: { sequence_id: 1, phase: 'invite', expires_at: (at + 1.hour).iso8601 })
+    schedule_offer(at)
+    expect(campaign.reload.approval_expires_at).to eq(at + 1.hour)
+    travel 6.days
+    expect(campaign.approval_valid?).to be(false)
+  end
+
+  it 'requires fresh review if a legacy approval ends before the scheduled start' do
+    schedule_offer(5.days.from_now)
+    campaign.update!(approval_expires_at: 48.hours.from_now)
+    expect(campaign.approval_valid?).to be(false)
+  end
+
   def stop_message(contact, from, payload = nil)
     link = create(:contact_inbox, contact: contact, inbox: inbox, source_id: contact.phone_number.delete_prefix('+'))
     chat = create(:conversation, account: account, contact: contact, contact_inbox: link, inbox: inbox)

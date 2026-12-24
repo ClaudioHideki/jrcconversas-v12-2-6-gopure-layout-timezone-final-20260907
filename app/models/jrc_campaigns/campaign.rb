@@ -134,13 +134,22 @@ class JrcCampaigns::Campaign < ApplicationRecord
     raise ActiveRecord::RecordInvalid, self if steps.empty?
     raise ActiveRecord::RecordInvalid, self if sending_inbox_links.empty?
 
-    if trigger_type == 'scheduled' && scheduled_at.present? && scheduled_at.future?
+    validate_launch_time! if trigger_type == 'scheduled'
+    if trigger_type == 'scheduled' && scheduled_at.future?
       update!(status: 'scheduled', last_error: nil)
       JrcCampaigns::LaunchJob.set(wait_until: scheduled_at).perform_later(id, scheduled_at.to_i)
     else
       update!(status: 'running', started_at: Time.current, paused_at: nil, last_error: nil)
       JrcCampaigns::LaunchJob.perform_later(id)
     end
+  end
+
+  def validate_launch_time!
+    return if sequence_stage? && scheduled_at&.past?
+    return if scheduled_at&.future? && JrcCampaigns::ScheduleWindow.new(self).next_time(scheduled_at) == scheduled_at
+
+    errors.add(:scheduled_at, 'escolha um horário futuro dentro da janela de envio')
+    raise ActiveRecord::RecordInvalid, self
   end
 
   def pause!

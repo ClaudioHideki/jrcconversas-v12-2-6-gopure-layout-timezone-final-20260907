@@ -1,9 +1,9 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Dropdown } from 'floating-vue';
 
-defineProps({
+const props = defineProps({
   campaign: { type: Object, required: true },
   deleting: { type: Boolean, default: false },
 });
@@ -19,6 +19,22 @@ const emit = defineEmits([
   'delete',
 ]);
 const { t } = useI18n();
+const launchLabel = computed(() => {
+  const campaign = props.campaign;
+  if (campaign.trigger_type !== 'scheduled') return t('JRC_CAMPAIGNS.START');
+  const date = new Date(campaign.scheduled_at);
+  const timeZone = campaign.sending_window?.timezone || 'America/Sao_Paulo';
+  if (!campaign.scheduled_at || Number.isNaN(date.getTime()))
+    return t('JRC_CAMPAIGNS.GOVERNANCE.SCHEDULE');
+  return t('JRC_CAMPAIGNS.SCHEDULE_AT', {
+    date: date.toLocaleString('pt-BR', {
+      dateStyle: 'short',
+      timeStyle: 'short',
+      timeZone,
+    }),
+    zone: timeZone,
+  });
+});
 const open = ref(false);
 const trigger = ref(null);
 const menu = ref(null);
@@ -85,14 +101,14 @@ const moveFocus = event => {
         <button
           v-if="campaign.status === 'draft'"
           type="button"
-          :title="t('JRC_CAMPAIGNS.START')"
+          :title="launchLabel"
           @click="
             close();
             emit('launch', campaign);
           "
         >
           <span class="i-lucide-play size-4 text-n-teal-11" />
-          {{ t('JRC_CAMPAIGNS.START') }}
+          {{ launchLabel }}
         </button>
         <button
           v-if="campaign.status === 'running'"

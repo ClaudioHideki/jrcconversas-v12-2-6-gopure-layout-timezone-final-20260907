@@ -4,7 +4,7 @@ class JrcCampaigns::LaunchJob < ApplicationJob
   def perform(campaign_id, scheduled_for = nil)
     campaign = JrcCampaigns::Campaign.find_by(id: campaign_id)
     return unless campaign
-    return if campaign.canceled? || campaign.paused? || campaign.completed?
+    return if campaign.status.in?(%w[canceled paused completed])
     return if stale_schedule?(campaign, scheduled_for)
 
     if campaign.scheduled? && campaign.scheduled_at&.future?
@@ -18,6 +18,8 @@ class JrcCampaigns::LaunchJob < ApplicationJob
   private
 
   def stale_schedule?(campaign, scheduled_for)
-    scheduled_for.present? && campaign.scheduled_at.to_i != scheduled_for.to_i
+    return false if scheduled_for.blank?
+
+    !campaign.scheduled? || campaign.scheduled_at.to_i != scheduled_for.to_i
   end
 end
