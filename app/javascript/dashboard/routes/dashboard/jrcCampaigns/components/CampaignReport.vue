@@ -33,6 +33,18 @@ const load = async (targetPage, silent = false) => {
 
 const errorKeysByCode = new Map([
   ['131049', 'ECOSYSTEM'],
+  ['130472', 'EXPERIMENT'],
+  ['131050', 'OPT_OUT'],
+  ['132015', 'PAUSED_TEMPLATE'],
+  ['132016', 'DISABLED_TEMPLATE'],
+  ['132001', 'TEMPLATE'],
+  ['130429', 'RATE'],
+  ['131048', 'RATE'],
+  ['131056', 'RATE'],
+  ['190', 'AUTH'],
+  ['131052', 'MEDIA'],
+  ['131053', 'MEDIA'],
+  ['131016', 'TEMPORARY'],
   ['131026', 'UNDELIVERABLE'],
 ]);
 const legacyErrorKeys = new Map([
@@ -53,6 +65,30 @@ const errorMessage = recipient => {
   return t(`JRC_CAMPAIGNS.REPORTS.ERROR_MESSAGES.${key || 'UNKNOWN'}`);
 };
 
+const counters = [
+  'queued',
+  'processing',
+  'processed',
+  'pending',
+  'eligible',
+  'waiting',
+  'skipped',
+  'blocked',
+  'recovered',
+  'uncertain',
+];
+const dates = [
+  'approved_at',
+  'approval_expires_at',
+  'scheduled_at',
+  'last_processing',
+];
+const local = value =>
+  value
+    ? new Date(value).toLocaleString('pt-BR', {
+        timeZone: report.value.timezone || 'UTC',
+      })
+    : '—';
 const exportReport = () => {
   window.open(JrcCampaignsAPI.exportUrl(props.campaign.id), '_blank');
 };
@@ -135,6 +171,61 @@ onUnmounted(() => clearInterval(refreshTimer));
           {{ $t('JRC_CAMPAIGNS.LOADING') }}
         </div>
         <template v-else-if="report">
+          <section
+            v-if="report.health"
+            class="mb-4 space-y-2 rounded-xl border border-n-weak p-4 text-sm"
+          >
+            <div class="flex flex-wrap gap-3 font-semibold">
+              {{ report.health.inboxes.join(', ') }} · {{ report.timezone }}
+              <span>
+                {{
+                  t(
+                    'JRC_CAMPAIGNS.HEALTH.' +
+                      (report.health.approval_valid ? 'valid' : 'review')
+                  )
+                }}
+              </span>
+              <span>
+                {{ t('JRC_CAMPAIGNS.HEALTH.' + report.health.status) }}
+              </span>
+            </div>
+            <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <span v-for="key in dates" :key="key">
+                {{ t('JRC_CAMPAIGNS.HEALTH.' + key) }} ·
+                {{ local(report.health[key]) }}
+              </span>
+            </div>
+            <p v-if="report.health.error" class="text-n-ruby-11">
+              {{ report.health.error }}
+            </p>
+            <p v-if="report.health.last_check">
+              {{ t('JRC_CAMPAIGNS.HEALTH.check') }} ·
+              {{ local(report.health.last_check.occurred_at) }} ·
+              {{ report.health.last_check.payload.reason || 'OK' }}
+            </p>
+            <div
+              v-for="run in report.executions"
+              :key="run.id"
+              class="rounded-lg bg-n-alpha-1 p-3"
+            >
+              <strong>
+                #{{ run.run_number }} · {{ run.processed }} / {{ run.total }} ·
+                {{ run.progress }}%
+              </strong>
+              <div class="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                <span v-for="key in counters" :key="key">
+                  {{ t('JRC_CAMPAIGNS.HEALTH.' + key) }} · {{ run[key] }}
+                </span>
+              </div>
+            </div>
+            <details v-if="report.health.history.length">
+              <summary>{{ t('JRC_CAMPAIGNS.HEALTH.history') }}</summary>
+              <p v-for="item in report.health.history" :key="item[0]">
+                {{ local(item[0]) }} ·
+                {{ t('JRC_CAMPAIGNS.HEALTH.' + item[1]) }} {{ item[2]?.reason }}
+              </p>
+            </details>
+          </section>
           <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
             <div
               v-for="item in [

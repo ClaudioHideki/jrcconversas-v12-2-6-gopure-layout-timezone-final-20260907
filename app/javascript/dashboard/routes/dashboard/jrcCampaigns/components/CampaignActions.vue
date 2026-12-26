@@ -8,6 +8,7 @@ const props = defineProps({
   deleting: { type: Boolean, default: false },
 });
 const emit = defineEmits([
+  'operation',
   'review',
   'launch',
   'pause',
@@ -19,6 +20,19 @@ const emit = defineEmits([
   'delete',
 ]);
 const { t } = useI18n();
+const operations = computed(() => {
+  const c = props.campaign;
+  if (c.status === 'running') return ['recover'];
+  if (!['draft', 'scheduled'].includes(c.status)) return [];
+  const actions = ['validate'];
+  if (
+    c.approval_valid &&
+    c.trigger_type === 'scheduled' &&
+    Date.parse(c.scheduled_at) <= Date.now()
+  )
+    actions.push('start_now');
+  return actions;
+});
 const launchLabel = computed(() => {
   const campaign = props.campaign;
   if (campaign.trigger_type !== 'scheduled') return t('JRC_CAMPAIGNS.START');
@@ -99,7 +113,21 @@ const moveFocus = event => {
           {{ t('JRC_CAMPAIGNS.GOVERNANCE.REVIEW') }}
         </button>
         <button
-          v-if="campaign.status === 'draft'"
+          v-for="action in operations"
+          :key="action"
+          type="button"
+          @click="
+            close();
+            emit('operation', action);
+          "
+        >
+          <span class="i-lucide-clipboard-check size-4 text-n-teal-11" />
+          {{ t('JRC_CAMPAIGNS.HEALTH.' + action) }}
+        </button>
+        <button
+          v-if="
+            campaign.status === 'draft' && !operations.includes('start_now')
+          "
           type="button"
           :title="launchLabel"
           @click="

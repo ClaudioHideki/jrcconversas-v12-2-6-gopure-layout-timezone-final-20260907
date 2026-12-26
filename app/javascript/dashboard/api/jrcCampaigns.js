@@ -33,6 +33,13 @@ class JrcCampaignsAPI extends ApiClient {
     );
   }
 
+  operations(id, operation, confirmation) {
+    return axios.post(`${this.url}/${id}/operations`, {
+      operation,
+      confirmation,
+    });
+  }
+
   launch(id) {
     return axios.post(`${this.url}/${id}/launch`);
   }

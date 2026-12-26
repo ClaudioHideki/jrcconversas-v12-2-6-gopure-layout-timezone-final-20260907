@@ -40,6 +40,28 @@ describe('campaign report receipt updates', () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it('shows processing once per recipient even when accepted messages failed', async () => {
+    const data = result('failed');
+    data.health = { status: 'running', inboxes: [], history: [] };
+    data.executions = [
+      {
+        id: 1,
+        run_number: 1,
+        processed: 1034,
+        total: 1519,
+        pending: 485,
+        progress: 68.07,
+        sent: 1034,
+        failed: 455,
+      },
+    ];
+    api.report.mockResolvedValue({ data });
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.text()).toContain('68.07%');
+    expect(wrapper.text()).toContain('485');
+  });
+
   it('translates receipts and refreshes the current page until unmounted', async () => {
     const wrapper = render();
     await flushPromises();

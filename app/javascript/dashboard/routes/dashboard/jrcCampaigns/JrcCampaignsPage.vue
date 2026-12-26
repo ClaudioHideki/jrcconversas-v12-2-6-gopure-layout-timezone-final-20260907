@@ -242,12 +242,12 @@ const progress = campaign => {
     campaign.latest_execution?.total_count ||
     campaign.estimated_recipients ||
     0;
-  const processed =
-    Number(campaign.latest_execution?.sent_count || campaign.sent_count || 0) +
-    Number(
-      campaign.latest_execution?.failed_count || campaign.failed_count || 0
-    );
-  return total ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+  if (campaign.latest_execution?.progress != null)
+    return campaign.latest_execution.progress;
+  const sent = Number(
+    campaign.latest_execution?.sent_count ?? campaign.sent_count ?? 0
+  );
+  return total ? Math.min(99, Math.floor((sent / total) * 100)) : 0;
 };
 const fetchAnalytics = async () => {
   analyticsLoading.value = true;
@@ -313,6 +313,32 @@ const saved = async () => {
 const reviewSavedCampaign = async campaign => {
   closeWizard();
   reviewCampaign.value = campaign;
+  await fetchData();
+};
+const operate = async (campaign, operation) => {
+  const key = 'JRC_CAMPAIGNS.HEALTH.';
+  if (
+    operation !== 'validate' &&
+    !window.confirm(t(key + operation) + ' · ' + campaign.name + '?')
+  )
+    return;
+  try {
+    const { data } = await JrcCampaignsAPI.operations(
+      campaign.id,
+      operation,
+      campaign.approved_digest
+    );
+    useAlert(
+      data.recovered != null
+        ? t(key + 'recovered') + ' · ' + data.recovered
+        : t('JRC_CAMPAIGNS.ALERTS.ACTION_OK')
+    );
+  } catch (error) {
+    useAlert(
+      error?.response?.data?.errors?.join(', ') ||
+        t('JRC_CAMPAIGNS.ALERTS.ACTION_FAILED')
+    );
+  }
   await fetchData();
 };
 const runAction = async (campaign, action) => {
@@ -654,10 +680,18 @@ onMounted(fetchData);
                     }}
                   </span>
                   <span class="font-semibold text-n-slate-12">
-                    {{ formatNumber(reason.count) }}
+                    {{ formatNumber(reason.count) }} ·
+                    {{
+                      ((reason.count * 100) / (failureTotal || 1)).toFixed(2)
+                    }}%
                   </span>
                 </div>
                 <progress
+                  :title="
+                    $t(
+                      `JRC_CAMPAIGNS.REPORTS.ERROR_MESSAGES.${reason.key.toUpperCase()}`
+                    )
+                  "
                   :value="reason.count"
                   :max="failureTotal || 1"
                   class="h-2.5 w-full appearance-none overflow-hidden rounded-full bg-n-alpha-2 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-n-alpha-2 [&::-webkit-progress-value]:rounded-full"
@@ -768,6 +802,12 @@ onMounted(fetchData);
                         <span class="text-[11px] text-n-slate-11">
                           {{ progress(campaign) }}%
                         </span>
+                        <span
+                          v-if="campaign.last_error"
+                          class="text-xs text-n-ruby-11"
+                        >
+                          {{ campaign.last_error }}
+                        </span>
                       </div>
                     </td>
                     <td class="px-3 py-4 text-n-slate-12">
@@ -823,6 +863,7 @@ onMounted(fetchData);
                           :campaign="campaign"
                           :deleting="deletingCampaignIds.includes(campaign.id)"
                           @review="reviewCampaign = campaign"
+                          @operation="operate(campaign, $event)"
                           @launch="runAction(campaign, 'launch')"
                           @pause="runAction(campaign, 'pause')"
                           @resume="runAction(campaign, 'resume')"
