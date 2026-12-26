@@ -10,7 +10,8 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   end
 
   before_action :set_campaign,
-                only: [:show, :update, :destroy, :launch, :pause, :resume, :cancel, :duplicate, :report, :export, :preview, :request_review, :approve]
+                only: [:show, :update, :destroy, :operations, :launch, :pause, :resume, :cancel, :duplicate, :report, :export, :preview,
+                       :request_review, :approve]
 
   before_action only: [:update, :duplicate, :destroy] do
     render json: { errors: ['Gerencie esta etapa em Sequências.'] }, status: :unprocessable_entity if @campaign.sequence_stage?
@@ -112,6 +113,13 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
     end
   end
 
+  def operations
+    result = JrcCampaigns::Operations.new(@campaign, Current.user).perform(params[:operation], params[:confirmation])
+    render json: result
+  rescue ActiveRecord::RecordInvalid, JrcCampaigns::ScheduleGuard::Closed, ArgumentError => e
+    render json: { errors: [JrcCampaigns::LaunchFailure.message(e)] }, status: :unprocessable_entity
+  end
+
   def launch
     @campaign.launch!
     render json: serialize(@campaign.reload)
@@ -158,10 +166,12 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   end
 
   def export
-    report_scope = @campaign.recipients.includes(:inbox, :execution).order(:id)
+    @progress = @campaign.executions.to_h { |execution| [execution.id, JrcCampaigns::Progress.for(execution)[:progress]] }
+    report_scope = @campaign.recipients.includes(:inbox, :execution)
+                            .select("jrc_campaign_recipients.*, NOT #{JrcCampaigns::Progress::PENDING} AS processed")
     csv = CSV.generate(headers: true) do |output|
       output << ['Nome', 'Canal', 'Destino', 'Telefone', 'E-mail', 'Caixa', 'Execução', 'Status', 'Agendado em', 'Enviado em', 'Entregue em',
-                 'Lido em', 'Respondido em', 'Erro']
+                 'Lido em', 'Respondido em', 'Erro', 'Processado', 'Recuperado', 'Código do provedor', 'Progresso da execução (%)']
       report_scope.find_each do |recipient|
         output << export_row(recipient)
       end
@@ -175,7 +185,9 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
     zone = @campaign.sending_window['timezone'].presence || 'UTC'
     dates = %i[scheduled_at sent_at delivered_at read_at replied_at].map { |key| recipient.public_send(key)&.in_time_zone(zone)&.iso8601 }
     [recipient.name, @campaign.delivery_channel, recipient.destination, recipient.phone_number, recipient.email,
-     recipient.inbox&.name, recipient.execution&.run_number, recipient.status, *dates, recipient.error_message]
+     recipient.inbox&.name, recipient.execution&.run_number, recipient.status, *dates, recipient.error_message,
+     recipient.processed,
+     recipient.metadata.key?('dispatch_recovery'), recipient.metadata['meta_error_code'], @progress[recipient.execution_id]]
   end
 
   def scope
@@ -193,7 +205,7 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   def reschedule_pending_launch
     return unless @campaign.scheduled_at&.future?
 
-    JrcCampaigns::LaunchJob.set(wait_until: @campaign.scheduled_at).perform_later(@campaign.id, @campaign.scheduled_at.to_i)
+    @campaign.request_launch_job!
   end
 
   def render_not_editable

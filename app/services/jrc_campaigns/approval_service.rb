@@ -48,10 +48,29 @@ class JrcCampaigns::ApprovalService
   def ensure_valid!
     reject!('A janela da oferta terminou.') if campaign.sequence_expired?
     campaign.ensure_sender_compatibility!
-    reject!('A campanha exige aprovação humana válida. Revise e aprove novamente.') unless valid?
+    reject!('Aprovação expirada. Revise e aprove novamente.') if campaign.approval_expires_at&.past?
+    return if valid?
+
+    validate_templates!
+    reject!('A campanha exige aprovação humana válida. Conteúdo, público ou configuração alterados. Revise e aprove novamente.')
+  end
+
+  def verify_catalog!(inbox, catalog)
+    local = configuration.fetch('meta_templates').find { |row| row['inbox_id'] == inbox.id }
+    local.fetch('definitions').each do |item|
+      current = catalog.find { |candidate| candidate.values_at('name', 'language') == item.values_at('name', 'language') }
+      reject!('Modelo indisponível. Atualize os modelos da Meta.') unless current && current['status'] == 'APPROVED'
+      reject!('Modelo alterado. Sincronize e revise.') unless same_definition?(item, current)
+    end
   end
 
   private
+
+  def same_definition?(first, second)
+    [first, second].map do |definition|
+      normalized_templates('meta_templates' => [{ 'definitions' => [definition] }])
+    end.uniq.one?
+  end
 
   attr_reader :campaign
 
@@ -88,10 +107,30 @@ class JrcCampaigns::ApprovalService
 
   def current_review?
     snapshot = campaign.review_snapshot
-    snapshot.present? && snapshot['configuration'] == configuration && digest(snapshot) == campaign.review_digest &&
+    snapshot.present? && same_configuration?(snapshot.fetch('configuration', {})) && digest(snapshot) == campaign.review_digest &&
       JrcCampaigns::AudienceConfirmation.new(campaign).valid_snapshot?(snapshot['recipients'])
   rescue ArgumentError, ActiveRecord::RecordNotFound
     false
+  end
+
+  def same_configuration?(original)
+    normalized_templates(original) == normalized_templates(configuration)
+  end
+
+  # Compare copies only. The signature still covers the original, unmodified snapshot.
+  def normalized_templates(config)
+    result = config.deep_dup
+    Array(result['meta_templates']).each do |item|
+      Array(item['definitions']).each do |definition|
+        Array(definition['components']).each do |component|
+          next unless component['type'].to_s.casecmp?('HEADER') && component['format'].to_s.casecmp?('IMAGE')
+
+          example = component['example']
+          example.delete('header_handle') if example.is_a?(Hash)
+        end
+      end
+    end
+    result
   end
 
   def configuration
@@ -102,6 +141,9 @@ class JrcCampaigns::ApprovalService
     result['sequence'] = campaign.metadata if campaign.sequence_stage?
     add_connectors(result)
     add_templates(result)
+    if @include_meta_definitions || campaign.review_snapshot.to_h.dig('configuration', 'sender_identity')
+      result['sender_identity'] = JrcCampaigns::SenderIdentity.new(campaign).signature
+    end
     result
   end
 

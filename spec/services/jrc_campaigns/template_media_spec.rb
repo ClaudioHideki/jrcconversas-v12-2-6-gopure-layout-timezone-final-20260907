@@ -26,6 +26,21 @@ RSpec.describe JrcCampaigns::TemplateMediaService do
     file.close
   end
 
+  it 'checks existence every time but downloads an unchanged blob once per cache lifetime' do
+    asset = account.jrc_campaign_media_assets.create!(kind: 'image',
+                                                      file: { io: File.open(Rails.root.join('spec/assets/avatar.png')), filename: 'test.png' })
+    allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+    blob = asset.file.blob
+    allow(blob).to receive(:open).and_call_original
+    baseline = Benchmark.realtime { 20.times { asset.file.open { |io| JrcCampaigns::MetaMedia.validate_io!(io, 'image') } } }
+    expect(blob).to have_received(:open).exactly(20).times
+    cached = Benchmark.realtime { 20.times { JrcCampaigns::MetaMedia.validate!(asset) } }
+    Rails.logger.info("Media QA 20 validations without cache=#{baseline} cached=#{cached}")
+    expect(blob).to have_received(:open).exactly(21).times
+    allow(blob.service).to receive(:exist?).with(blob.key).and_return(false)
+    expect { JrcCampaigns::MetaMedia.validate!(asset) }.to raise_error(ArgumentError, /indisponível/)
+  end
+
   it 'does not manufacture a media when the temporary URL has expired' do
     allow(SafeFetch).to receive(:fetch).and_raise(SafeFetch::HttpError, '404')
     expect { service.perform }.to raise_error(ArgumentError, /Não foi possível/)

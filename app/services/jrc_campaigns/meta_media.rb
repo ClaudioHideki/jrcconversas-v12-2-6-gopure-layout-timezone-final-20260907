@@ -14,7 +14,12 @@ class JrcCampaigns::MetaMedia
     raise ArgumentError, 'Arquivo excede o limite Meta.' if asset.file.byte_size > LIMITS.fetch(asset.kind)
     raise ArgumentError, 'Arquivo indisponível no armazenamento.' unless asset.file.blob.service.exist?(asset.file.blob.key)
 
-    asset.file.open { |io| validate_io!(io, asset.kind) }
+    blob = asset.file.blob
+    key = ['campaign-media-v1', asset.account_id, asset.id, asset.kind, blob.id, blob.key, blob.checksum, blob.byte_size, blob.content_type]
+    Rails.cache.fetch(key, expires_in: 5.minutes) do
+      asset.file.open { |io| validate_io!(io, asset.kind) }
+      true
+    end
     true
   rescue ActiveStorage::FileNotFoundError, ActiveStorage::IntegrityError, Vips::Error
     raise ArgumentError, 'Mídia inválida ou indisponível.'

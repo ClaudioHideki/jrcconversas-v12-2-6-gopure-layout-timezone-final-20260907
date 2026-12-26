@@ -612,6 +612,7 @@ Rails.application.routes.draw do
               end
               member do
                 post :launch
+                post :operations
                 post :request_review
                 post :approve
                 post :pause

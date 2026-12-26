@@ -32,5 +32,11 @@ class JrcCampaigns::Event < ApplicationRecord
   belongs_to :execution, class_name: 'JrcCampaigns::Execution', optional: true
   belongs_to :recipient, class_name: 'JrcCampaigns::Recipient', optional: true
 
+  after_create_commit :publish_work, if: -> { event_type.in?(%w[execution_started launch_requested step_requested]) }
+
+  def publish_work
+    JrcCampaigns::WorkPublisher.new(self).perform
+  end
+
   validates :event_type, :occurred_at, presence: true
 end

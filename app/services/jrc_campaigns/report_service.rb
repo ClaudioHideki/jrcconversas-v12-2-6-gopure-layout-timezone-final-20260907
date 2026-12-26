@@ -14,6 +14,7 @@ class JrcCampaigns::ReportService
     {
       timezone: campaign.sending_window['timezone'].presence || 'UTC',
       summary: summary,
+      health: health,
       executions: campaign.executions.map { |execution| execution_json(execution) },
       recipients: recipients.map { |recipient| recipient_json(recipient) },
       pagination: { page: page, per_page: per_page, total: total, pages: (total.to_f / per_page).ceil }
@@ -25,19 +26,25 @@ class JrcCampaigns::ReportService
   attr_reader :campaign, :page, :per_page
 
   def summary
+    JrcCampaigns::Progress.new(campaign.recipients).summary
+  end
+
+  def health
+    events = campaign.events.order(id: :desc)
     {
-      total: campaign.recipients.count,
-      sent: campaign.recipients.where.not(sent_at: nil).count,
-      failed: campaign.recipients.where(status: 'failed').count,
-      delivered: campaign.recipients.where.not(delivered_at: nil).count,
-      read: campaign.recipients.where.not(read_at: nil).count,
-      replied: campaign.recipients.where.not(replied_at: nil).count
+      status: campaign.status, scheduled_at: campaign.scheduled_at, approved_at: campaign.approved_at,
+      approval_expires_at: campaign.approval_expires_at, approval_valid: campaign.approval_valid?,
+      inboxes: campaign.sending_inbox_links.map { |link| link.inbox.name }, error: campaign.last_error,
+      last_check: events.find_by(event_type: 'preflight')&.as_json(only: %i[occurred_at payload]),
+      last_processing: campaign.recipients.maximum(:updated_at),
+      history: events.where(event_type: %w[launch_recovered monitor_alert publication_pending launch_failed recovery_limit])
+                     .limit(10).pluck(:occurred_at, :event_type, :payload)
     }
   end
 
   def execution_json(execution)
     execution.as_json(only: [:id, :run_number, :status, :total_count, :sent_count, :failed_count, :delivered_count, :read_count, :replied_count,
-                             :started_at, :completed_at])
+                             :started_at, :completed_at]).merge(JrcCampaigns::Progress.for(execution))
   end
 
   def provider_error_codes(recipients)
@@ -63,7 +70,7 @@ class JrcCampaigns::ReportService
     recipient.as_json(only: [:id, :name, :phone_number, :email, :destination, :source, :status, :scheduled_at, :sent_at, :delivered_at, :read_at,
                              :replied_at,
                              :failed_at, :error_message]).merge(
-                               error_code: recipient_error_code(recipient),
+                               error_code: recipient_error_code(recipient) || recipient.metadata['meta_error_code'],
                                contact_id: recipient.contact_id,
                                inbox_id: recipient.inbox_id,
                                inbox_name: recipient.inbox&.name,

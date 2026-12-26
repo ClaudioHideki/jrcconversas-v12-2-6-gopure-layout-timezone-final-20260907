@@ -3,17 +3,21 @@ class JrcCampaigns::LaunchService
     @campaign = campaign
   end
 
-  def perform
+  def perform(expected_at: nil)
+    state = nil
     campaign.with_lock do
+      next if expected_at && (!campaign.scheduled? || campaign.scheduled_at.to_i != expected_at.to_i)
+      next if campaign.scheduled? && campaign.scheduled_at.future?
       next if campaign.status.in?(%w[canceled paused completed])
       next campaign.latest_execution if campaign.running? && campaign.latest_execution&.running?
 
+      state = campaign.attributes.slice('account_id', 'status', 'updated_at')
       validate_launch!
 
       launch_execution
     end
   rescue StandardError => e
-    campaign.update_columns(status: 'draft', last_error: e.message) # rubocop:disable Rails/SkipsModelValidations
+    JrcCampaigns::LaunchFailure.record(campaign, state, e) if state
     raise
   end
 
@@ -35,7 +39,20 @@ class JrcCampaigns::LaunchService
   end
 
   def validate_launch!
-    campaign.ensure_approved!
+    if campaign.running? && campaign.trigger_type == 'scheduled' && !campaign.sequence_stage?
+      JrcCampaigns::ScheduleGuard.check!(campaign, manual: true)
+      if campaign.started_at && campaign.started_at < 15.minutes.ago
+        raise JrcCampaigns::ScheduleGuard::Closed,
+              'Confirmação vencida. Revise o início.'
+      end
+    end
+    campaign.ensure_approved! unless campaign.scheduled?
+    if campaign.scheduled?
+      JrcCampaigns::ScheduleGuard.check!(campaign)
+      JrcCampaigns::Preflight.new(campaign).check!(workers: false)
+      campaign.events.create!(event_type: 'preflight', occurred_at: Time.current, payload: { checkpoint: 'launch' })
+      JrcCampaigns::ScheduleGuard.check!(campaign)
+    end
     raise ArgumentError, 'A etapa ainda não começou.' if campaign.sequence_stage? && campaign.scheduled_at.future?
   end
 
@@ -105,7 +122,6 @@ class JrcCampaigns::LaunchService
       cursor += random_delay.seconds unless cloud_only
       scheduled_at = window.next_time(cursor)
       recipient.update!(scheduled_at: scheduled_at)
-      JrcCampaigns::DispatchStepJob.set(wait_until: scheduled_at).perform_later(recipient.id, campaign.steps.first.id)
       cursor = scheduled_at
     end
   end

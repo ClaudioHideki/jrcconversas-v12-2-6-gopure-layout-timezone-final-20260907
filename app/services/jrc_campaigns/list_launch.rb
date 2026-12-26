@@ -20,7 +20,6 @@ class JrcCampaigns::ListLaunch
     end
     @execution.update!(total_count: entries.size)
     @campaign.update!(estimated_recipients: entries.size)
-    enqueue
   end
 
   private
@@ -31,12 +30,5 @@ class JrcCampaigns::ListLaunch
     recipient = JrcCampaigns::Recipient.new(attributes)
     recipient.validate!
     recipient.attributes.except('id', 'created_at', 'updated_at')
-  end
-
-  def enqueue
-    step_id = @campaign.steps.first.id
-    @execution.recipients.select(:id, :scheduled_at).find_each(batch_size: JrcCampaigns::ListImport::SIZE) do |recipient|
-      JrcCampaigns::DispatchStepJob.set(wait_until: recipient.scheduled_at).perform_later(recipient.id, step_id)
-    end
   end
 end

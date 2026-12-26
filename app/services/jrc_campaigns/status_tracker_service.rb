@@ -14,11 +14,32 @@ class JrcCampaigns::StatusTrackerService
       attributes = delivery_attributes(delivery, normalized_status, now, errors)
       delivery.update!(attributes) if attributes.present?
       delivery.recipient.with_lock do
+        record_failure(delivery.recipient, errors) if normalized_status == 'failed' && delivery.inbox.channel_type == 'Channel::Whatsapp'
         update_recipient(delivery.recipient, delivery, now)
       end
     end
     true
   end
+
+  def self.record_failure(recipient, errors)
+    error = Array(errors).first
+    return unless error.is_a?(Hash)
+
+    code = error.with_indifferent_access[:code].to_s
+    return unless code.match?(/\A[0-9]{1,9}\z/)
+
+    recipient.metadata = recipient.metadata.merge('meta_error_code' => code)
+    return unless code == '131050' && recipient.phone_number.present?
+
+    account = recipient.campaign.account
+    account.with_lock do
+      account.jrc_campaign_blacklists.find_or_create_by!(phone_number: recipient.phone_number) do |entry|
+        entry.source = 'meta'
+        entry.reason = 'Recusa de marketing na Meta (131050)'
+      end
+    end
+  end
+  private_class_method :record_failure
 
   def self.delivery_attributes(delivery, status, now, errors)
     case status
@@ -77,7 +98,7 @@ class JrcCampaigns::StatusTrackerService
     first_error = Array(errors).first
     return first_error.to_s unless first_error.respond_to?(:dig)
 
-    first_error.dig(:title) || first_error.dig('title') || first_error.dig(:message) || first_error.dig('message')
+    first_error[:title] || first_error['title'] || first_error[:message] || first_error['message']
   end
   private_class_method :extract_error
 end

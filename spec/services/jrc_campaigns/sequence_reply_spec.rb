@@ -48,6 +48,9 @@ RSpec.describe JrcCampaigns::SequenceReply do
     stop_message(contacts.first, recipient.phone_number).perform
     expect(account.jrc_campaign_blacklists.exists?(phone_number: recipient.phone_number)).to be(true)
 
+    stub_request(:get, %r{graph.facebook.com/.*/message_templates}).to_return(
+      body: { data: inbox.channel.message_templates }.to_json, headers: { 'Content-Type' => 'application/json' }
+    )
     travel 7.days
     JrcCampaigns::LaunchJob.perform_now(future.id, at.to_i)
     rows = future.reload.latest_execution.recipients

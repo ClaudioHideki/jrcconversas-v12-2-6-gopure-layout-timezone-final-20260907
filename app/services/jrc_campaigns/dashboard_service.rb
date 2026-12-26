@@ -55,8 +55,8 @@ class JrcCampaigns::DashboardService
   end
 
   def summary_for(from, to)
-    METRIC_FIELDS.to_h do |metric, field|
-      [metric, metric_scope(field, from, to).count]
+    METRIC_FIELDS.transform_values do |field|
+      metric_scope(field, from, to).count
     end
   end
 
@@ -86,22 +86,9 @@ class JrcCampaigns::DashboardService
   end
 
   def failure_reasons
-    counts = metric_scope(:failed_at, current_start, Time.current).group(:error_message).count
+    counts = metric_scope(:failed_at, current_start, Time.current).group(Arel.sql("jrc_campaign_recipients.metadata ->> 'meta_error_code'"), :error_message).count
     categorized = Hash.new(0)
-    counts.each { |message, count| categorized[failure_category(message)] += count }
-
-    %w[invalid_number opt_out provider temporary other].map do |key|
-      { key: key, count: categorized[key] }
-    end
-  end
-
-  def failure_category(message)
-    value = message.to_s
-    return 'invalid_number' if value.match?(/invalid|inv[aá]lid|phone|telefone|number|n[uú]mero|wa_id/i)
-    return 'opt_out' if value.match?(/opt.?out|blacklist|bloque|recus|unsubscribe/i)
-    return 'temporary' if value.match?(/tempor|timeout|rate.?limit|thrott|indispon|unavailable/i)
-    return 'provider' if value.match?(/provider|meta|whatsapp|twilio|360dialog|api|token|template|smtp|oauth|e-?mail/i)
-
-    'other'
+    counts.each { |(code, message), count| categorized[JrcCampaigns::FailureReason.category(code, message)] += count }
+    categorized.map { |key, count| { key: key, count: count } }.sort_by { |item| -item[:count] }
   end
 end

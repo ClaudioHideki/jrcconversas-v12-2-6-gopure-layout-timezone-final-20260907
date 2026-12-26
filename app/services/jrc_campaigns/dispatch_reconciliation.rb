@@ -10,8 +10,8 @@ module JrcCampaigns::DispatchReconciliation
 
       record_sent(delivery)
       sync_conversation(delivery)
-      advance_execution
       delivery.update!(metadata: delivery.metadata.to_h.except('reconciliation_error').merge('reconciled_at' => Time.current.iso8601))
+      advance_execution
     end
   end
 
@@ -32,6 +32,7 @@ module JrcCampaigns::DispatchReconciliation
   end
 
   def handle_failure(delivery, error)
+    raise error unless delivery
     return fail_delivery(error) if evolution_rejected?(error)
 
     save_provider_acceptance(delivery)
@@ -116,7 +117,8 @@ module JrcCampaigns::DispatchReconciliation
   def enqueue_step(next_step)
     wait_time = step_delay(next_step)
     target_time = JrcCampaigns::ScheduleWindow.new(campaign).next_time(Time.current + wait_time)
-    recipient.update!(metadata: recipient.metadata.to_h.merge('pending_step_id' => next_step.id))
-    JrcCampaigns::DispatchStepJob.set(wait_until: target_time).perform_later(recipient.id, next_step.id)
+    recipient.update!(scheduled_at: target_time, metadata: recipient.metadata.to_h.merge('pending_step_id' => next_step.id))
+    JrcCampaigns::EventLogger.call(campaign: campaign, execution: recipient.execution, recipient: recipient,
+                                   event_type: 'step_requested', payload: { step_id: next_step.id, at: target_time.to_f })
   end
 end

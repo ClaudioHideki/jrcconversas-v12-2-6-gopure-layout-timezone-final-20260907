@@ -12,7 +12,12 @@ class JrcCampaigns::LaunchJob < ApplicationJob
       return
     end
 
-    JrcCampaigns::LaunchService.new(campaign).perform
+    return if campaign.draft?
+
+    JrcCampaigns::LaunchService.new(campaign).perform(expected_at: scheduled_for)
+  rescue ActiveRecord::RecordInvalid, JrcCampaigns::ScheduleGuard::Closed
+    # Human action is required. LaunchFailure recorded the reason under the campaign lock.
+    nil
   end
 
   private

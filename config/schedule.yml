@@ -139,3 +139,8 @@ jrc_flow_native_installation_renew_job:
   cron: '* * * * *'
   class: 'JrcFlows::NativeInstallationRenewJob'
   queue: scheduled_jobs
+
+jrc_campaigns_recovery_job:
+  cron: '* * * * *'
+  class: 'JrcCampaigns::RecoveryJob'
+  queue: scheduled_jobs

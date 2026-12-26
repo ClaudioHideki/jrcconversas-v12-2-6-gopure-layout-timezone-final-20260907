@@ -40,6 +40,8 @@ class JrcCampaigns::DispatchStepService
     recipient.with_lock do
       delivery = recipient.deliveries.find_or_initialize_by(step: step)
       next unless delivery.new_record? || delivery.queued?
+      next if delivery.external_id.present? || delivery.sent_at || delivery.failed_at
+      next if recipient.status.in?(%w[failed canceled skipped])
 
       delivery.update!(inbox: inbox, status: 'sending')
       recipient.update!(status: 'processing', metadata: recipient.metadata.to_h.except('pending_step_id'))
@@ -129,9 +131,9 @@ class JrcCampaigns::DispatchStepService
   end
 
   def pending_reply?
-    recipient.update!(metadata: recipient.metadata.to_h.except('pending_step_id')) if recipient.metadata.to_h.key?('pending_step_id')
     return true unless step.only_if_no_reply? && recipient.replied_at.present?
 
+    recipient.update!(metadata: recipient.metadata.to_h.except('pending_step_id'))
     JrcCampaigns::ExecutionCompletionService.new(recipient.execution).check!
     false
   end
@@ -161,8 +163,8 @@ class JrcCampaigns::DispatchStepService
 
   def retry_throttled(delivery, error)
     delivery.update!(status: 'queued')
-    recipient.update!(status: 'queued', metadata: recipient.metadata.to_h.merge('pending_step_id' => step.id))
     target_time = JrcCampaigns::ScheduleWindow.new(campaign).next_time(error.retry_at)
+    recipient.update!(status: 'queued', scheduled_at: target_time, metadata: recipient.metadata.to_h.merge('pending_step_id' => step.id))
     JrcCampaigns::DispatchStepJob.set(wait_until: target_time).perform_later(recipient.id, step.id)
   end
 

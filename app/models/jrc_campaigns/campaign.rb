@@ -137,11 +137,15 @@ class JrcCampaigns::Campaign < ApplicationRecord
     validate_launch_time! if trigger_type == 'scheduled'
     if trigger_type == 'scheduled' && scheduled_at.future?
       update!(status: 'scheduled', last_error: nil)
-      JrcCampaigns::LaunchJob.set(wait_until: scheduled_at).perform_later(id, scheduled_at.to_i)
     else
       update!(status: 'running', started_at: Time.current, paused_at: nil, last_error: nil)
-      JrcCampaigns::LaunchJob.perform_later(id)
     end
+    request_launch_job!
+  end
+
+  def request_launch_job!
+    events.create!(event_type: 'launch_requested', occurred_at: Time.current,
+                   payload: { scheduled_for: scheduled? ? scheduled_at.to_i : nil })
   end
 
   def validate_launch_time!

@@ -22,7 +22,7 @@ class JrcCampaigns::CampaignSerializer
      :rotation_mode, :delay_min_seconds, :delay_max_seconds, :sending_window, :conversation_mode, :recurrence_config, :follow_up_config,
      :estimated_recipients, :sent_count, :failed_count, :delivered_count, :read_count, :replied_count, :clicked_count, :started_at,
      :paused_at, :completed_at, :last_execution_at, :last_error, :created_at, :updated_at,
-     :review_digest, :approved_by_id, :approved_at, :approval_expires_at]
+     :review_digest, :approved_digest, :approved_by_id, :approved_at, :approval_expires_at]
   end
 
   def inbox_json(link)
@@ -45,6 +45,6 @@ class JrcCampaigns::CampaignSerializer
     return unless execution
 
     execution.as_json(only: [:id, :run_number, :status, :total_count, :sent_count, :failed_count, :delivered_count, :read_count, :replied_count,
-                             :started_at, :completed_at])
+                             :started_at, :completed_at]).merge(JrcCampaigns::Progress.for(execution))
   end
 end
