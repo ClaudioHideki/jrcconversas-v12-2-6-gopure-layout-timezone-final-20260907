@@ -1,4 +1,6 @@
 class JrcCampaigns::Preflight
+  ACTIVE_FLAGS = [false, 'false', '0', 0].freeze
+
   def initialize(campaign)
     @campaign = campaign
   end
@@ -6,9 +8,10 @@ class JrcCampaigns::Preflight
   def check!(workers: true)
     @campaign.ensure_approved!
     check_window
+    JrcCampaigns::MediaGuard.check!(@campaign)
     verify_catalog
     return true unless workers
-    return true if Sidekiq::ProcessSet.new.any? { |worker| !worker['quiet'] && Array(worker['queues']).include?('low') }
+    return true if low_worker?
 
     raise JrcCampaigns::ScheduleGuard::Closed, 'Nenhum worker ativo na fila low. Confira o Sidekiq.'
   end
@@ -21,6 +24,14 @@ class JrcCampaigns::Preflight
   end
 
   private
+
+  def low_worker?
+    Sidekiq::ProcessSet.new.any? do |worker|
+      ACTIVE_FLAGS.include?(worker['quiet']) && Array(worker['queues']).include?('low')
+    end
+  rescue Redis::BaseError, RedisClient::Error, SocketError, Timeout::Error
+    raise JrcCampaigns::ScheduleGuard::Closed, 'Não foi possível consultar o Redis. Confira a conexão com o Sidekiq.'
+  end
 
   def save(label, reason)
     @campaign.events.create!(event_type: 'preflight', occurred_at: Time.current,

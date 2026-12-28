@@ -1,6 +1,11 @@
 module JrcCampaigns::CampaignValidation
   private
 
+  def pause_locked!
+    ensure_status!('running', 'scheduled')
+    update!(status: 'paused', paused_at: Time.current)
+  end
+
   def sender_error(connectors, brokers)
     return 'Caixa remetente não autorizada para esta conta e canal.' unless sending_inbox_links.all? { |link| accepts_sending_inbox?(link.inbox) }
 
@@ -97,7 +102,13 @@ module JrcCampaigns::CampaignValidation
     # Resolve the changing audience once at review, not for every future calendar entry.
     return if sequence_stage?
 
-    self.estimated_recipients = JrcCampaigns::AudienceResolver.new(self).estimated_count
+    entries = JrcCampaigns::AudienceResolver.new(self).entries
+    unless JrcCampaigns::AudienceConfirmation.new(self).valid_entries?(entries)
+      errors.add(:base, JrcCampaigns::AudienceConfirmation::MESSAGE)
+      throw :abort
+    end
+    self.estimated_recipients = entries.size
+    self.metadata = metadata.to_h.merge('audience_baseline' => JrcCampaigns::AudienceConfirmation.rows_for(entries, delivery_channel))
   end
 
   def audience_confirmation_is_valid

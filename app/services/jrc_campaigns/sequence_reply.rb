@@ -106,7 +106,8 @@ class JrcCampaigns::SequenceReply
   def record_individual_stop(phone, attributes)
     account.with_lock do
       forms = JrcCampaigns::Response.phone_forms(phone)
-      next if account.jrc_campaign_blacklists.exists?(phone_number: forms) || JrcCampaigns::Response.stopped?(account, phone)
+      protected_entries = account.jrc_campaign_blacklists.where(source: JrcCampaigns::MarketingRefusal::PROTECTED)
+      next if protected_entries.exists?(phone_number: forms) || JrcCampaigns::Response.stopped?(account, phone)
 
       reply = withdraw(phone, 'campaign')
       message.conversation.messages.create!(account: account, inbox: message.inbox, message_type: :outgoing, content: reply,
@@ -144,10 +145,7 @@ class JrcCampaigns::SequenceReply
   end
 
   def withdraw(phone, source = 'sequence')
-    account.jrc_campaign_blacklists.find_or_create_by!(phone_number: phone) do |row|
-      row.source = source
-      row.reason = 'Parar promoções'
-    end
+    JrcCampaigns::MarketingRefusal.record(account, phone, source: source, reason: 'Parar promoções')
     'Tudo certo! Você saiu da lista de promoções da GoPure.'
   end
 

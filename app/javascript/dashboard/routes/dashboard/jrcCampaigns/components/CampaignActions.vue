@@ -139,7 +139,7 @@ const moveFocus = event => {
           {{ launchLabel }}
         </button>
         <button
-          v-if="campaign.status === 'running'"
+          v-if="['running', 'scheduled'].includes(campaign.status)"
           type="button"
           :title="t('JRC_CAMPAIGNS.PAUSE')"
           @click="
@@ -177,7 +177,14 @@ const moveFocus = event => {
         <button
           v-if="!campaign.sequence_id"
           type="button"
-          :disabled="!['draft', 'scheduled'].includes(campaign.status)"
+          :disabled="
+            !['draft', 'scheduled'].includes(campaign.status) &&
+            !(
+              campaign.status === 'paused' &&
+              campaign.trigger_type === 'scheduled' &&
+              campaign.latest_execution?.status !== 'running'
+            )
+          "
           :title="t('JRC_CAMPAIGNS.EDIT')"
           @click="
             close();

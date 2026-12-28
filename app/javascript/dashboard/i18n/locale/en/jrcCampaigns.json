@@ -1,5 +1,53 @@
 {
   "JRC_CAMPAIGNS": {
+    "QUALITY": {
+      "ALERTS": "Alertas recentes por campanha",
+      "TIER": "Limite da Meta",
+      "ADAPTIVE": "Reduzir o próximo lote conforme a proporção de falhas",
+      "OFFICIAL": "Usar o menor limite entre o teto local e a faixa da Meta. Sem leitura válida, pausar.",
+      "TITLE": "Central de Saúde do WhatsApp",
+      "BLOCKS": "Bloqueios na conta ·",
+      "REFRESH": "Consultar Meta agora",
+      "EMPTY": "Sem leituras. Consulte a Meta para verificar a qualidade dos números e modelos.",
+      "LATEST": "Última leitura",
+      "NUMBER": "Qualidade do número ·",
+      "ZONE": "(Brasília)",
+      "ERROR": "Leitura incompleta ou vencida. Dados ausentes ou vencidos são tratados como UNKNOWN.",
+      "RULES": "Proteções para campanhas com modelos oficiais",
+      "MONITOR": "Consultar a cada 15 minutos e alertar sobre riscos",
+      "STOP": "Pausar antes do envio se o número ou modelo estiver em",
+      "COLORS": "GREEN permite continuar. Sem leitura recente, a qualidade é UNKNOWN.",
+      "REST": "Aplicar descanso após restrições consecutivas (24h, 48h, 72h, 7 e 15 dias)",
+      "POLICY": "Zero desativa o limite. Os lotes são por campanha. O teto compartilhado considera campanhas desta conta no JRC. Reserve margem para envios externos. Frequência e descanso pulam o destinatário. O teto de contatos pausa a campanha.",
+      "SAVE": "Salvar proteções para toda a conta",
+      "history": "Histórico da qualidade"
+    },
+    "INSIGHTS": {
+      "TITLE": "Histórico e simulação de descanso",
+      "REF": "Referência em Brasília · {at} · {count} na lista de bloqueio da conta",
+      "REST": "Descanso desde a última tentativa",
+      "INFO": "{count} de {total} em descanso simulado. A simulação não altera os envios.",
+      "PREV": "Anterior",
+      "NEXT": "Próxima"
+    },
+    "AUDIENCE_REVIEW": {
+      "TITLE": "Confira o público antes de continuar",
+      "CHANGED": "A seleção mudou desde a última confirmação. Nenhuma alteração foi salva.",
+      "SAME": "O público continua igual. Uma nova revisão substitui a aprovação anterior.",
+      "PREVIOUS": "Anterior",
+      "CURRENT": "Atual",
+      "REMOVED": "Removidos",
+      "ADDED": "Adicionados",
+      "UNKNOWN": "Sem histórico individual para identificar as entradas e saídas.",
+      "REASONS": "Exclusões na prévia atual",
+      "EMPTY": "Nenhum destinatário elegível. Confira a lista e as restrições.",
+      "CONFIRM": "Confirmar novo público e revisar",
+      "RENEW": "Iniciar nova revisão",
+      "LOCKED": "Campanha agendada. Para alterar o público, prepare um novo rascunho.",
+      "RETRY": "Atualizar prévia",
+      "EXCLUDED": "Exclusões manuais",
+      "DUPLICATES": "Duplicados"
+    },
     "WHATSAPP_API": {
       "LABEL": "Tecnologia de envio dos templates",
       "CLOUD": "Cloud API",

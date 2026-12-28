@@ -26,8 +26,8 @@ class JrcCampaigns::ConsentImporter
 
       result[:rows].select { |row| row[:status] == 'ready' }.each do |row|
         JrcCampaigns::Consent.create!(account: @account, recorded_by: @user, phone_number: row[:phone_number],
-                                     granted_at: Time.iso8601(row[:granted_at]), purpose: 'whatsapp_campaigns',
-                                     evidence: "Origem: #{row[:source]}\nEvidência: #{row[:evidence]}")
+                                      granted_at: Time.iso8601(row[:granted_at]), purpose: 'whatsapp_campaigns',
+                                      evidence: "Origem: #{row[:source]}\nEvidência: #{row[:evidence]}")
       end
     end
     result.slice(:total, :existing).merge(imported: result[:ready])
@@ -46,36 +46,69 @@ class JrcCampaigns::ConsentImporter
     end
     raise ArgumentError, 'Envie entre 1 e 500 destinatários por arquivo.' unless table.size.between?(1, MAX_ROWS)
 
+    preview_rows(table)
+  rescue CSV::MalformedCSVError
+    raise ArgumentError, 'CSV inválido. Confira separadores e aspas; use o modelo fornecido.'
+  end
+
+  def preview_rows(table)
     seen = Set.new
     table.each_with_index.map do |entry, index|
-      row = entry.to_h.transform_values { |value| value.to_s.strip }.symbolize_keys
-      row[:phone_number] = JrcCampaigns::PhoneNormalizer.call(row[:phone_number])
+      row = normalize_entry(entry)
       reason = rejection_reason(row, seen)
       seen << row[:phone_number]
       existing = JrcCampaigns::Consent.where(account: @account, phone_number: row[:phone_number], revoked_at: nil).first
-      reason ||= 'Registro histórico sem finalidade: confirme individualmente com nova evidência.' if existing && existing.purpose != 'whatsapp_campaigns'
-      row.merge(line: index + 2, status: reason ? 'error' : (existing ? 'existing' : 'ready'), reason: reason)
+      if existing && existing.purpose != 'whatsapp_campaigns'
+        reason ||= 'Registro histórico sem finalidade: confirme individualmente com nova evidência.'
+      end
+      status = existing ? 'existing' : 'ready'
+      row.merge(line: index + 2, status: reason ? 'error' : status, reason: reason)
     end
-  rescue CSV::MalformedCSVError
-    raise ArgumentError, 'CSV inválido. Confira separadores e aspas; use o modelo fornecido.'
+  end
+
+  def normalize_entry(entry)
+    row = entry.to_h.transform_values { |value| value.to_s.strip }.symbolize_keys
+    row[:phone_number] = JrcCampaigns::PhoneNormalizer.call(row[:phone_number])
+    row
+  end
+
+  def protected_number?(forms)
+    @account.jrc_campaign_blacklists.where(phone_number: forms).any?(&:protected_refusal?)
   end
 
   def rejection_reason(row, seen)
     return 'Quantidade de colunas inválida.' if row.key?(nil) || row.keys != HEADERS.map(&:to_sym)
     return 'Telefone inválido; informe DDI e DDD.' unless row[:phone_number]&.match?(/\A\+[1-9]\d{7,14}\z/)
     return 'Telefone repetido neste arquivo.' if seen.include?(row[:phone_number])
+
+    evidence_rejection(row)
+  end
+
+  def evidence_rejection(row)
     return 'Informe origem e evidência da autorização contínua.' if row[:source].blank? || row[:evidence].blank?
     return 'Origem ou evidência muito longa (máximo 2000 caracteres por campo).' if [row[:source], row[:evidence]].any? { |value| value.size > 2000 }
+
+    date_rejection(row)
+  end
+
+  def date_rejection(row)
     return 'Data deve incluir horário e fuso, por exemplo 2026-10-20T14:00:00-03:00.' unless row[:granted_at].match?(/T.*(?:Z|[+-]\d{2}:\d{2})\z/)
 
     granted_at = Time.iso8601(row[:granted_at])
     return 'Data da autorização não pode estar no futuro.' if granted_at > Time.current
 
-    revoked_at = JrcCampaigns::Consent.where(account: @account, phone_number: row[:phone_number]).maximum(:revoked_at)
+    withdrawal_reason(row, granted_at)
+  rescue ArgumentError
+    'Data da autorização inválida; use ISO 8601 com horário e fuso.'
+  end
+
+  def withdrawal_reason(row, granted_at)
+    forms = JrcCampaigns::Response.phone_forms(row[:phone_number])
+    return 'Número bloqueado. Confirme a reautorização individualmente.' if protected_number?(forms)
+
+    revoked_at = JrcCampaigns::Consent.where(account: @account, phone_number: forms).maximum(:revoked_at)
     return 'Autorização anterior à revogação: obtenha nova autorização do titular.' if revoked_at && granted_at <= revoked_at
 
     nil
-  rescue ArgumentError
-    'Data da autorização inválida; use ISO 8601 com horário e fuso.'
   end
 end

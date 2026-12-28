@@ -280,6 +280,46 @@ describe('manual campaign audience on first creation', () => {
     expect(api.launch).not.toHaveBeenCalled();
   });
 
+  it('separates the refreshed selection from final approval', async () => {
+    const audience_change = {
+      previous: 1501,
+      current: 1500,
+      removed: 1,
+      added: 0,
+      changed: true,
+      token: 'signed',
+      reasons: { Bloqueado: 1 },
+    };
+    api.requestReview.mockRejectedValueOnce({
+      response: { data: { audience_change } },
+    });
+    const wrapper = mount(CampaignApproval, {
+      props: { campaign: { id: 17, estimated_recipients: 1501 } },
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain('1500');
+    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false);
+    api.requestReview.mockResolvedValueOnce({
+      data: {
+        estimated_recipients: 1500,
+        review_digest: 'new',
+        review_snapshot: {
+          recipients: Array.from({ length: 1500 }, (_, i) => ({
+            destination: String(i),
+          })),
+        },
+        sending_window: { days: [] },
+        steps: [],
+        campaign_inboxes: [],
+      },
+    });
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(api.requestReview).toHaveBeenCalledWith(17, 'signed');
+    expect(wrapper.vm.audienceMatches).toBe(true);
+    expect(api.approve).not.toHaveBeenCalled();
+  });
+
   it.each([0, 511])(
     'blocks final approval when the review shows %s instead of four',
     async count => {

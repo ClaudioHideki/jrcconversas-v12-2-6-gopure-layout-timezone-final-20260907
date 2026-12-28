@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import JrcCampaignsAPI from 'dashboard/api/jrcCampaigns';
 import { useAlert } from 'dashboard/composables';
+import AudienceInsights from './AudienceInsights.vue';
 import CampaignReviewMessage from './CampaignReviewMessage.vue';
 import WhatsappApiChoice from './WhatsappApiChoice.vue';
 
@@ -13,12 +14,15 @@ const review = ref(null);
 const accepted = ref(false);
 const saving = ref(false);
 const errorMessage = ref('');
+const change = ref(null);
+const confirmedCount = ref(null);
+const label = key => t('JRC_CAMPAIGNS.AUDIENCE_REVIEW.' + key);
 const audienceMatches = computed(() => {
   if (!review.value) return false;
   const count = review.value.review_snapshot?.recipients?.length;
   const expected = props.campaign.sequence_id
     ? undefined
-    : props.campaign.estimated_recipients;
+    : (confirmedCount.value ?? props.campaign.estimated_recipients);
   const confirmation = review.value.audience_config?.selection_confirmation;
   return (
     count > 0 &&
@@ -120,18 +124,34 @@ const summary = computed(() => {
   ];
 });
 
-onMounted(async () => {
+const refresh = async token => {
+  if (saving.value) return;
+  saving.value = true;
+  accepted.value = false;
+  errorMessage.value = '';
   try {
-    const { data } = await JrcCampaignsAPI.requestReview(props.campaign.id);
+    const { data } = token
+      ? await JrcCampaignsAPI.requestReview(props.campaign.id, token)
+      : await JrcCampaignsAPI.requestReview(props.campaign.id);
+    confirmedCount.value = token ? change.value.current : null;
+    change.value = null;
     review.value = data;
     if (!audienceMatches.value)
       errorMessage.value = t('JRC_CAMPAIGNS.GOVERNANCE.AUDIENCE_CHANGED');
   } catch (error) {
+    change.value = error?.response?.data?.audience_change;
+    if (change.value) {
+      review.value = null;
+      return;
+    }
     errorMessage.value =
       error?.response?.data?.errors?.join(', ') ||
       t('JRC_CAMPAIGNS.ALERTS.ACTION_FAILED');
+  } finally {
+    saving.value = false;
   }
-});
+};
+onMounted(() => refresh());
 
 const approve = async () => {
   if (!accepted.value || !audienceMatches.value || saving.value) return;
@@ -192,7 +212,70 @@ const approve = async () => {
         >
           {{ errorMessage }}
         </p>
-        <template v-if="review">
+        <section
+          v-if="change"
+          class="space-y-4 rounded-xl border border-n-amber-6 bg-n-amber-2 p-5"
+          role="alert"
+        >
+          <h3 class="text-lg font-semibold">{{ label('TITLE') }}</h3>
+          <p>{{ label(change.changed ? 'CHANGED' : 'SAME') }}</p>
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div
+              v-for="key in ['previous', 'current', 'removed', 'added']"
+              :key="key"
+              class="rounded-lg bg-n-background p-3"
+            >
+              {{ label(key.toUpperCase()) }}
+              <strong class="block text-xl">{{ change[key] ?? '—' }}</strong>
+            </div>
+          </div>
+          <p v-if="change.removed == null">{{ label('UNKNOWN') }}</p>
+          <template v-for="key in ['removed', 'added']" :key="key">
+            <details v-if="change[key]">
+              <summary class="cursor-pointer">
+                {{ label(key.toUpperCase()) }} ({{ change[key] }})
+              </summary>
+              <div class="max-h-40 overflow-y-auto">
+                <p v-for="row in change[key + '_rows']" :key="row[0]">
+                  {{ row[1] }}
+                </p>
+              </div>
+            </details>
+          </template>
+          <div>
+            <strong>{{ label('REASONS') }}</strong>
+            <p v-for="(count, reason) in change.reasons" :key="reason">
+              {{ reason }} · {{ count }}
+            </p>
+            <p v-if="change.duplicates">
+              {{ label('DUPLICATES') }} · {{ change.duplicates }}
+            </p>
+            <p v-if="change.excluded">
+              {{ label('EXCLUDED') }} · {{ change.excluded }}
+            </p>
+          </div>
+          <p v-if="!change.current">{{ label('EMPTY') }}</p>
+          <p v-else-if="!change.token">{{ label('LOCKED') }}</p>
+          <button
+            v-if="change.token"
+            type="button"
+            class="rounded-lg bg-n-brand px-4 py-3 text-white"
+            :disabled="saving"
+            @click="refresh(change.token)"
+          >
+            {{ label(change.changed ? 'CONFIRM' : 'RENEW') }}
+          </button>
+          <button
+            type="button"
+            class="px-4 py-3 text-n-brand"
+            :disabled="saving"
+            @click="refresh()"
+          >
+            {{ label('RETRY') }}
+          </button>
+        </section>
+        <template v-else-if="review">
+          <AudienceInsights v-if="review.insights" :report="review.insights" />
           <div class="mb-5 rounded-xl border border-n-teal-6 bg-n-teal-2 p-4">
             <p class="font-semibold">
               {{ t('JRC_CAMPAIGNS.REVIEW_LAYOUT.CHECK_BEFORE_APPROVING') }}

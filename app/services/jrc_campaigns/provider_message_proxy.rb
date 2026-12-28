@@ -3,20 +3,14 @@ require 'uri'
 class JrcCampaigns::ProviderMessageProxy
   AttachmentProxy = Data.define(:file_type, :download_url, :meta, :file)
 
-  class FileProxy
-    attr_reader :filename
-
-    def initialize(filename)
-      @filename = filename.to_s
-    end
-
+  FileProxy = Data.define(:filename) do
     def attached?
       false
     end
   end
 
   attr_accessor :external_error, :status, :provider_response
-  attr_reader :content_type, :content_attributes
+  attr_reader :provider_error_message, :content_type, :content_attributes
 
   def initialize(kind:, body:, media_url: nil, file_name: nil)
     @kind = kind
@@ -31,6 +25,7 @@ class JrcCampaigns::ProviderMessageProxy
     data = value.is_a?(Hash) ? value : {}
     @provider_response = Array(data['messages']).first.to_h.slice('message_status')
     error = data['error'].is_a?(Hash) ? data['error'] : {}
+    @provider_error_message = error['message'].to_s.first(1000)
     safe_error = error.slice('code', 'error_subcode', 'type').transform_values(&:to_s)
                       .select { |_key, item| item.match?(/\A[a-zA-Z0-9_]{1,64}\z/) }
     @provider_response['error'] = safe_error if safe_error.present?
@@ -43,7 +38,7 @@ class JrcCampaigns::ProviderMessageProxy
       file_type: @kind,
       download_url: @media_url,
       meta: {},
-      file: FileProxy.new(@file_name.presence || fallback_file_name)
+      file: FileProxy.new((@file_name.presence || fallback_file_name).to_s)
     )]
   end
 

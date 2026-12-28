@@ -103,8 +103,7 @@ class JrcCampaigns::TemplateConfiguration
 
   def header_asset(header)
     asset_id = header.delete('media_asset_id') || step['media_asset_id']
-    asset = inbox.account.jrc_campaign_media_assets.find(asset_id)
-    JrcCampaigns::MetaMedia.validate!(asset)
+    asset = JrcCampaigns::MediaGuard.fetch!(inbox.account, asset_id)
     raise ArgumentError, 'Arquivo incompatível com o cabeçalho aprovado.' unless asset.kind == header['media_type']
 
     asset

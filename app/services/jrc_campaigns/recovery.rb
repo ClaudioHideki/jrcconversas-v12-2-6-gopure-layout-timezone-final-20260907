@@ -8,6 +8,7 @@ class JrcCampaigns::Recovery
   end
 
   def perform
+    @count = 0
     return unless @campaign.running?
 
     execution = @campaign.latest_execution
@@ -18,11 +19,11 @@ class JrcCampaigns::Recovery
 
     @first = @campaign.steps.first.id
     pending(execution).find_each(batch_size: LIMIT) do |row|
-      break if @count.to_i >= LIMIT
+      break if @count >= LIMIT
 
       recover(row)
     end
-    @count.to_i
+    @count
   end
 
   private
@@ -34,23 +35,38 @@ class JrcCampaigns::Recovery
   end
 
   def recover(row)
-    step = row.metadata['pending_step_id'] || @first
+    step = pending_step(row)
     return if @jobs.include?(JrcCampaigns::DispatchStepJob, row.id, step)
     return unless safe?(row, step)
 
     row.with_lock do
-      next unless @campaign.reload.running? && row.execution.running? && safe?(row, step)
-      next unless row.scheduled_at && row.scheduled_at <= 2.minutes.ago
-      next unless (row.metadata['pending_step_id'] || @first) == step
+      next unless still_due?(row) && safe?(row, step)
+      next unless pending_step(row) == step
 
       retry_step(row, step)
     end
   end
 
+  def pending_step(row)
+    row.metadata['pending_step_id'] || @first
+  end
+
+  def still_due?(row)
+    return false unless row.scheduled_at && row.scheduled_at <= 2.minutes.ago
+    return false unless @campaign.reload.running? && row.execution.running? && !@campaign.sequence_expired?
+
+    JrcCampaigns::ScheduleWindow.new(@campaign).next_time(Time.current) <= Time.current
+  end
+
   def safe?(row, step)
     return false unless row.status.in?(%w[queued sent delivered read]) && !row.failed_at && !row.replied_at
-    return false if step == @first && (row.sent_at || row.delivered_at || row.read_at)
+    return false if row.metadata['meta_error_code'].to_s.in?(%w[131049 131050])
+    return false if step == @first && [row.sent_at, row.delivered_at, row.read_at].any?
 
+    no_delivery?(row, step)
+  end
+
+  def no_delivery?(row, step)
     row.deliveries.none? do |delivery|
       delivery.status.in?(%w[unknown sending failed]) ||
         (delivery.step_id == step && (!delivery.queued? || delivery.sent_at || delivery.external_id.present?))
@@ -63,11 +79,15 @@ class JrcCampaigns::Recovery
     return if attempts.positive? && state['after'].to_i > Time.current.to_i
     return if attempts >= MAX_ATTEMPTS
 
+    publish_retry(row, step, attempts)
+  end
+
+  def publish_retry(row, step, attempts)
     state = { step: step, attempts: attempts + 1, after: (3 * (2**attempts)).minutes.from_now.to_i }
     row.update!(metadata: row.metadata.merge('dispatch_recovery' => state))
     JrcCampaigns::EventLogger.call(campaign: @campaign, execution: row.execution, recipient: row,
                                    event_type: 'step_requested', payload: { step_id: step, at: Time.current.to_f, recovery: true })
-    @count = @count.to_i + 1
+    @count += 1
     return unless attempts + 1 == MAX_ATTEMPTS
 
     JrcCampaigns::LaunchFailure.alert(@campaign, 'recovery_limit', 'Limite de recuperação atingido. Confira as pendências antes de intervir.')

@@ -1,0 +1,95 @@
+name: GoPure isolated QA
+on:
+  push:
+    branches: [codex/gopure-consolidada-final-20261228]
+permissions:
+  contents: read
+jobs:
+  validate:
+    if: github.repository == 'ClaudioHideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907'
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        suite: [campaigns, nico, desk, operations, channels, conversations, frontend, browser, storage]
+    runs-on: ubuntu-24.04
+    env:
+      RAILS_ENV: test
+      BUNDLE_FROZEN: 'true'
+      NODE_ENV: test
+      NICO_MODE: fixture
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_USERNAME: postgres
+      POSTGRES_PASSWORD: campaign-ci-only
+      POSTGRES_DATABASE: campaign_recovery_gopure_test
+      REDIS_URL: redis://127.0.0.1:6379/12
+      SECRET_KEY_BASE: isolated-campaign-test-key-not-for-production
+      FRONTEND_URL: https://gopure-campaign.example.test
+      DISABLE_BOOTSNAP: '1'
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: campaign-ci-only
+          POSTGRES_DB: campaign_recovery_gopure_test
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7.4.0-alpine
+        ports: ['6379:6379']
+    steps:
+      - name: CI1 actions/checkout@v4
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: CI2 Dependencias de imagem
+        run: sudo apt-get update -qq && sudo apt-get install -y libvips-dev imagemagick acl
+      - name: CI3 ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - name: CI4 pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4
+      - name: CI5 actions/setup-node@v4
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.13.0
+          cache: pnpm
+      - name: CI6 Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install locked browser
+        if: matrix.suite == 'browser'
+        working-directory: scripts/qa/gopure
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$GITHUB_WORKSPACE/tmp/qa-browsers"
+          npm ci --ignore-scripts
+          node node_modules/playwright-core/cli.js install --with-deps chromium
+      - name: Collect files for static checks
+        run: |
+          mkdir -p tmp
+          git diff --name-only --diff-filter=ACMR e89ac9317 HEAD -- '*.rb' '*.rake' ':!db/schema.rb' > tmp/lint-ruby
+          git diff --name-only --diff-filter=ACMR e89ac9317 HEAD -- 'app/*.js' 'app/*.vue' > tmp/lint-vue
+          test -s tmp/lint-ruby && test -s tmp/lint-vue
+      - name: Run isolated suite
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -eu
+          # Restrict test processes, leave the runner and artifact uploader online.
+          sudo useradd --create-home qaonly
+          sudo setfacl -m u:qaonly:--x /home/runner
+          sudo chown -R qaonly "$GITHUB_WORKSPACE"
+          sudo iptables -I OUTPUT -m owner --uid-owner qaonly ! -o lo -j REJECT
+          sudo ip6tables -I OUTPUT -m owner --uid-owner qaonly ! -o lo -j REJECT
+          sudo -H -u qaonly env -i HOME=/home/qaonly LANG=C.UTF-8 CI=true NODE_OPTIONS=--max-old-space-size=6144 BUNDLE_PATH="$GITHUB_WORKSPACE/vendor/bundle" PLAYWRIGHT_BROWSERS_PATH="$GITHUB_WORKSPACE/tmp/qa-browsers" PATH="$PATH" RAILS_ENV=test NODE_ENV=test NICO_MODE=fixture POSTGRES_HOST=127.0.0.1 POSTGRES_USERNAME=postgres POSTGRES_PASSWORD=campaign-ci-only POSTGRES_DATABASE=campaign_recovery_gopure_test REDIS_URL=redis://127.0.0.1:6379/12 FRONTEND_URL=https://gopure-campaign.example.test SECRET_KEY_BASE=isolated-campaign-test-key-not-for-production BUNDLE_FROZEN=true DISABLE_BOOTSNAP=1 bash scripts/qa/gopure/check.sh "$SUITE"
+      - name: Synthetic suite exit codes
+        if: always()
+        run: |
+          for result in tmp/isolated-qa/*.rc; do
+            test -f "$result" || continue
+            echo "$(basename "$result") $(cat "$result")" >> "$GITHUB_STEP_SUMMARY"
+          done

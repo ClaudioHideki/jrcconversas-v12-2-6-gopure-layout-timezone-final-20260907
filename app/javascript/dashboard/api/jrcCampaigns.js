@@ -7,6 +7,13 @@ class JrcCampaignsAPI extends ApiClient {
     super('jrc_campaigns/campaigns', { accountScoped: true });
   }
 
+  health(action, settings) {
+    const url = `${super.baseUrl()}/jrc_campaigns/health`;
+    if (action === 'refresh') return axios.post(`${url}/refresh`);
+    if (action === 'save') return axios.patch(url, { settings });
+    return axios.get(url);
+  }
+
   sequences(params) {
     return axios.get(`${super.baseUrl()}/jrc_campaigns/sequences`, { params });
   }
@@ -44,7 +51,11 @@ class JrcCampaignsAPI extends ApiClient {
     return axios.post(`${this.url}/${id}/launch`);
   }
 
-  requestReview(id) {
+  requestReview(id, token) {
+    if (token)
+      return axios.post(`${this.url}/${id}/request_review`, {
+        audience_token: token,
+      });
     return axios.post(`${this.url}/${id}/request_review`);
   }
 

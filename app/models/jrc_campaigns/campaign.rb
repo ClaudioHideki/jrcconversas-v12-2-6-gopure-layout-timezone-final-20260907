@@ -134,6 +134,7 @@ class JrcCampaigns::Campaign < ApplicationRecord
     raise ActiveRecord::RecordInvalid, self if steps.empty?
     raise ActiveRecord::RecordInvalid, self if sending_inbox_links.empty?
 
+    verify_media!
     validate_launch_time! if trigger_type == 'scheduled'
     if trigger_type == 'scheduled' && scheduled_at.future?
       update!(status: 'scheduled', last_error: nil)
@@ -157,14 +158,36 @@ class JrcCampaigns::Campaign < ApplicationRecord
   end
 
   def pause!
-    ensure_status!('running')
-    update!(status: 'paused', paused_at: Time.current)
+    with_lock { pause_locked! }
+  end
+
+  def paused_schedule?
+    paused? && trigger_type == 'scheduled' && !latest_execution&.running?
   end
 
   def resume!
-    ensure_status!('paused')
-    update!(status: 'running', paused_at: nil)
-    JrcCampaigns::ResumeService.new(self).perform
+    with_lock do
+      ensure_status!('paused')
+      if paused_schedule?
+        validate_launch_time!
+        ensure_approved!
+        verify_media!
+        update!(status: 'scheduled', paused_at: nil)
+        request_launch_job!
+        next
+      end
+      verify_media!
+      events.create!(event_type: 'traffic_resumed', occurred_at: Time.current) if last_error.to_s.start_with?('Pausa preventiva:')
+      update!(status: 'running', paused_at: nil, last_error: nil)
+    end
+    JrcCampaigns::ResumeService.new(self).perform if running?
+  end
+
+  def verify_media!
+    JrcCampaigns::MediaGuard.check!(self)
+  rescue JrcCampaigns::MediaGuard::Unavailable => e
+    errors.add(:base, e.message)
+    raise ActiveRecord::RecordInvalid, self
   end
 
   def cancel!
@@ -230,7 +253,7 @@ class JrcCampaigns::Campaign < ApplicationRecord
   end
 
   def editable?
-    status.in?(%w[draft scheduled])
+    status.in?(%w[draft scheduled]) || paused_schedule?
   end
 
   def refresh_counters!

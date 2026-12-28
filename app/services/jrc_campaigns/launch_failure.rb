@@ -1,17 +1,20 @@
 class JrcCampaigns::LaunchFailure
   def self.message(error)
     case error
-    when JrcCampaigns::ScheduleGuard::Closed then error.message
+    when JrcCampaigns::MediaGuard::Unavailable, JrcCampaigns::ScheduleGuard::Closed then error.message
     when ActiveRecord::RecordInvalid then error.record.errors.full_messages.join(', ').first(400)
     when ActiveRecord::StatementInvalid then 'Falha de banco. Verifique a conexão.'
     when Whatsapp::TemplateSyncService::Error then 'Meta indisponível. Confira a conexão e o catálogo.'
     when Redis::BaseError then 'Redis indisponível. Confira a fila de envio.'
-    else
-      case error.class.name
-      when /Storage|S3/ then 'Mídia indisponível. Verifique o armazenamento.'
-      when /Timeout|Connection|Faraday/ then 'Conexão temporariamente indisponível. Verifique o provedor.'
-      else 'Falha interna. Consulte o histórico e valide novamente.'
-      end
+    else connection_message(error)
+    end
+  end
+
+  def self.connection_message(error)
+    case error.class.name
+    when /Storage|S3/ then 'Mídia indisponível. Verifique o armazenamento.'
+    when /Timeout|Connection|Faraday/ then 'Conexão temporariamente indisponível. Verifique o provedor.'
+    else 'Falha interna. Consulte o histórico e valide novamente.'
     end
   end
 

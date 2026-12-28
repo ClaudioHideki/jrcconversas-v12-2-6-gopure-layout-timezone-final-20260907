@@ -59,6 +59,14 @@ const errorMessage = recipient => {
     .trim()
     .toLowerCase()
     .replace(/[.\s]+$/, '');
+  if (!recipient.error_code && recipient.failure_category === 'internal')
+    return 'Falha interna no processamento.';
+  if (!recipient.error_code && recipient.failure_category === 'media')
+    return 'Mídia indisponível ou inválida. Confira o armazenamento.';
+  if (!recipient.error_code && recipient.failure_category === 'opt_out')
+    return 'Recusa de promoções.';
+  if (!recipient.error_code && recipient.failure_category === 'marketing')
+    return 'Restrição de marketing da Meta.';
   const key = recipient.error_code
     ? errorKeysByCode.get(String(recipient.error_code))
     : legacyErrorKeys.get(original);

@@ -2,13 +2,15 @@ require 'rails_helper'
 require 'sidekiq/api'
 
 # Only run in a disposable QA database with a dedicated Redis database and no real providers.
-RSpec.describe JrcCampaigns::Recovery do
+RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable RSpec/SpecFilePathFormat
   self.use_transactional_tests = false
 
   let(:account) { create(:account) }
   let(:user) { create(:user, account: account, role: :administrator) }
   let(:inbox) do
-    create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false).inbox
+    phone = "+55119#{SecureRandom.random_number(10**8).to_s.rjust(8, '0')}"
+    create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', phone_number: phone,
+                              sync_templates: false, validate_provider_config: false).inbox
   end
   let(:list_id) { SecureRandom.uuid }
   let(:key) { "test:recipient-queue:#{list_id}" }
@@ -22,10 +24,11 @@ RSpec.describe JrcCampaigns::Recovery do
   end
 
   def fixture(size = 1519)
+    import_id = SecureRandom.uuid
     list = nil
     (0...size).step(500) do |start|
       rows = Array.new([500, size - start].min) { |i| { 'phone' => "+55119#{80_000_000 + start + i}" } }
-      list = JrcCampaigns::ListImport.new(account, user, 'Synthetic', { id: list_id, offset: start, total: size }).receive(rows)
+      list = JrcCampaigns::ListImport.new(account, user, 'Synthetic', { id: import_id, offset: start, total: size }).receive(rows)
     end
     campaign = account.jrc_campaigns.create!(name: 'Synthetic', created_by: user, inbox: inbox, audience_type: 'sanitized_list',
                                              audience_config: { sanitized_list_id: list.id },
@@ -42,6 +45,136 @@ RSpec.describe JrcCampaigns::Recovery do
 
   def redis(*)
     Sidekiq.redis { |connection| connection.call(*) }
+  end
+
+  it 'serializes the final portfolio slot for two concurrent recipients' do
+    campaign = fixture(2)
+    rows = JrcCampaigns::LaunchService.new(campaign).perform.recipients.order(:id).to_a
+    JrcCampaigns::HealthProfile.create!(account: account).configure!('portfolio' => 1)
+    queue = Queue.new
+    rows.each { |row| queue << row }
+    results = concurrent(2) do
+      row = queue.pop
+      delivery = row.deliveries.create!(step: row.campaign.steps.first, inbox: row.inbox, status: 'sending')
+      JrcCampaigns::TrafficGate.new(row, delivery, {}).reserve&.first
+    end
+    expect(results).to contain_exactly(nil, :pause)
+  end
+
+  it 'handles parallel campaigns, direct refusals and terminal restrictions independently', :aggregate_failures do
+    campaigns = [fixture(501), fixture(501)]
+    recipients = campaigns.map { |item| JrcCampaigns::LaunchService.new(item).perform.recipients.order(:id).limit(2).to_a }
+    first, second = recipients
+    codes = { first.first.phone_number => 131_050, first.last.phone_number => 131_049 }
+    allow(JrcCampaigns::TemplateRoute).to receive(:deliver) do |_channel, phone, _template, proxy|
+      proxy.capture_provider_response('error' => { 'code' => codes.fetch(phone), 'message' => "Synthetic #{codes.fetch(phone)}" })
+      nil
+    end
+    jobs = Queue.new
+    jobs << first.first << second.last
+    concurrent(2) do
+      row = jobs.pop
+      JrcCampaigns::DispatchStepJob.perform_now(row.id, row.campaign.steps.first.id)
+    end
+    expect(account.jrc_campaign_blacklists.sole.phone_number).to eq(first.first.phone_number)
+    expect(second.last.reload.error_message).to eq('Synthetic 131049')
+    expect(second.last.metadata['meta_error_code']).to eq('131049')
+    expect(first.first.reload).to be_failed
+    second.each { |row| JrcCampaigns::DispatchStepJob.perform_now(row.id, row.campaign.steps.first.id) }
+    expect(second.first.reload).to be_skipped
+    expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).twice
+  end
+
+  it 'enforces new stops on a 19h scheduled list before and after queue materialization' do
+    travel_to Time.zone.parse('2026-12-28 14:00 UTC')
+    campaign = fixture(1500)
+    at = Time.find_zone!('America/Sao_Paulo').local(2026, 12, 29, 19)
+    campaign.update!(trigger_type: 'scheduled', scheduled_at: at)
+    campaign.request_review!
+    campaign.approve!(user, campaign.review_digest)
+    campaign.launch!
+    numbers = campaign.review_snapshot.fetch('recipients').pluck('destination')
+    JrcCampaigns::MarketingRefusal.record(account, numbers.first)
+    travel_to at + 1.second
+    stub_request(:get, %r{graph.facebook.com/.*/message_templates})
+      .to_return(body: { data: inbox.channel.message_templates }.to_json, headers: { 'Content-Type' => 'application/json' })
+    execution = JrcCampaigns::LaunchService.new(campaign).perform(expected_at: at)
+    JrcCampaigns::MarketingRefusal.record(account, numbers.second)
+    expect(execution.recipients.count).to eq(1500)
+    allow(JrcCampaigns::TemplateRoute).to receive(:deliver).and_return("synthetic-safe-#{list_id}")
+    execution.recipients.where(phone_number: numbers.take(3)).each do |recipient|
+      JrcCampaigns::DispatchStepJob.perform_now(recipient.id, campaign.steps.first.id)
+    end
+    expect(execution.recipients.skipped.count).to eq(2)
+    expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).once
+    expect(campaign.reload.approval_valid?).to be(true)
+  end
+
+  it 'separates nine missing refusals from 898 terminal marketing restrictions and isolates the account', :aggregate_failures do
+    campaign = fixture(930)
+    rows = JrcCampaigns::LaunchService.new(campaign).perform.recipients
+    ids = rows.order(:id).ids
+    # Set up historical rows without dispatch callbacks.
+    rows.where(id: ids.first(32)).update_all(status: 'failed', failed_at: Time.current, metadata: { meta_error_code: '131050' }) # rubocop:disable Rails/SkipsModelValidations
+    # Set up historical rows without dispatch callbacks.
+    rows.where(id: ids.last(898)).update_all(status: 'failed', failed_at: Time.current, metadata: { meta_error_code: '131049' }) # rubocop:disable Rails/SkipsModelValidations
+    rows.where(id: ids.first(23)).pluck(:phone_number).each { |phone| JrcCampaigns::MarketingRefusal.record(account, phone) }
+    audit = JrcCampaigns::RefusalAudit.new(account)
+    result = audit.preview
+    expect(result).to include(historical: 32, missing: 9)
+    expect { audit.apply!('stale') }.to raise_error(ArgumentError)
+    expect { audit.apply!(result[:digest]) }.to change(account.jrc_campaign_blacklists, :count).by(9)
+    expect(audit.preview[:missing]).to eq(0)
+    expect(JrcCampaigns::RefusalAudit.new(create(:account)).preview[:historical]).to eq(0)
+    insights = JrcCampaigns::AudienceInsights.new(campaign).call
+    expect(insights[:rows].count { |row| row[:restrictions] == 1 }).to eq(898)
+    expect(insights[:rows].last[:rest]).to eq([24, 48, 72, 168, 360])
+    travel 5.minutes
+    expect(described_class.new(campaign.reload, JrcCampaigns::PendingJobs.new).perform).to eq(0)
+  end
+
+  it 'pauses the affected campaign on the first unavailable header and resumes without duplicating' do
+    campaign = fixture(594)
+    execution = JrcCampaigns::LaunchService.new(campaign).perform
+    step = campaign.steps.first
+    allow(JrcCampaigns::TemplateRoute).to receive(:deliver).and_return("synthetic-resumed-#{list_id}")
+    available = false
+    allow(JrcCampaigns::TemplateConfiguration).to receive(:new).and_wrap_original do |original, *args, **kwargs|
+      instance = original.call(*args, **kwargs)
+      allow(instance).to receive(:payload).and_raise(JrcCampaigns::MediaGuard::Unavailable, 'Mídia indisponível') unless available
+      instance
+    end
+    execution.recipients.limit(2).each { |recipient| JrcCampaigns::DispatchStepJob.perform_now(recipient.id, step.id) }
+    expect(campaign.reload).to be_paused
+    expect(execution.recipients.queued.count).to eq(594)
+    expect(JrcCampaigns::TemplateRoute).not_to have_received(:deliver)
+    expect(campaign.last_error).to include('Mídia')
+    available = true
+    campaign.resume!
+    2.times { JrcCampaigns::DispatchStepJob.perform_now(execution.recipients.first.id, step.id) }
+    expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).once
+  end
+
+  it 'reconciles 1522 sanitized contacts with an opt-out after selection' do
+    campaign = fixture(1522)
+    numbers = campaign.review_snapshot.fetch('recipients').pluck('destination')
+    campaign.update!(approved_digest: nil, approved_at: nil, approved_by: nil, approval_expires_at: nil)
+    numbers.first(21).each { |phone| account.jrc_campaign_blacklists.create!(phone_number: phone) }
+    entries = JrcCampaigns::AudienceResolver.new(campaign).entries
+    confirmation = JrcCampaigns::AudienceConfirmation.for_entries(entries, campaign.delivery_channel)
+    campaign.update!(audience_config: campaign.audience_config.merge('selection_confirmation' => confirmation))
+    expect(campaign.estimated_recipients).to eq(1501)
+    list = account.jrc_campaign_sanitized_lists.find(campaign.audience_config['sanitized_list_id'])
+    sequence = JrcCampaigns::Sequence.create!(account: account, inbox: inbox, list: list, name: list_id, offers: [{}])
+    sequence.responses.create!(account: account, phone: numbers.last, kind: 'stop', offer_index: 0, message_id: campaign.id)
+    diff = JrcCampaigns::AudienceReview.new(campaign).open(nil)
+    expect(diff).to include(previous: 1501, current: 1500, removed: 1, added: 0, reasons: include('Promoções recusadas.' => 1))
+    expect(campaign.reload.estimated_recipients).to eq(1501)
+    expect(JrcCampaigns::AudienceReview.new(campaign).open(diff[:token])).to be_nil
+    expect(campaign.reload.estimated_recipients).to eq(1500)
+    expect(campaign.review_snapshot.fetch('recipients').pluck('destination')).not_to include(numbers.last)
+    campaign.approve!(user, campaign.review_digest)
+    expect(campaign.approval_valid?).to be(true)
   end
 
   it 'restores a missing launch and ignores obsolete timestamps across monitor restarts' do
@@ -63,41 +196,60 @@ RSpec.describe JrcCampaigns::Recovery do
     expect { JrcCampaigns::ScheduleGuard.check!(campaign) }.to raise_error(JrcCampaigns::ScheduleGuard::Closed)
   end
 
-  it 'reproduces precommit invisibility and repairs a partial handoff once across two database sessions' do
+  def configure_queue(queue)
+    adapter = ActiveJob::QueueAdapters::SidekiqAdapter.new
+    JrcCampaigns::DispatchStepJob.queue_adapter = adapter
+    allow(JrcCampaigns::DispatchStepJob).to receive(:new).and_wrap_original do |original, *args|
+      original.call(*args).tap { |job| allow(job).to receive(:queue_adapter).and_return(adapter) }
+    end
+    allow(JrcCampaigns::DispatchStepJob).to receive(:queue_name).and_return(queue)
+  end
+
+  def interrupt_publisher(queue)
+    configure_queue(queue)
+    writes = 0
+    allow(JrcCampaigns::WorkPublisher).to receive(:new).and_wrap_original do |original, event|
+      publisher = original.call(event)
+      allow(publisher).to receive(:enqueue).and_wrap_original do |method, *args|
+        writes += 1
+        raise Redis::CannotConnectError if writes == 1035
+
+        method.call(*args)
+      end
+      publisher
+    end
+    -> { writes }
+  end
+
+  it 'reproduces precommit invisibility and repairs a partial handoff once across two database sessions', :aggregate_failures do
     Sidekiq::Testing.disable!
     campaign = fixture
     step = campaign.steps.first
     execution = nil
     # Use the real Sidekiq adapter in a dedicated queue, interrupting the publisher after 1034 writes.
     queue = "qa_#{list_id}"
-    adapter = ActiveJob::QueueAdapters::SidekiqAdapter.new
-    JrcCampaigns::DispatchStepJob.queue_adapter = adapter
-    allow_any_instance_of(JrcCampaigns::DispatchStepJob).to receive(:queue_adapter).and_return(adapter)
-    allow(JrcCampaigns::DispatchStepJob).to receive(:queue_name).and_return(queue)
-    writes = 0
-    allow_any_instance_of(JrcCampaigns::WorkPublisher).to receive(:enqueue).and_wrap_original do |method, *args|
-      writes += 1
-      raise Redis::CannotConnectError if writes == 1035
-
-      method.call(*args)
-    end
+    writes = interrupt_publisher(queue)
     campaign.transaction do
       execution = JrcCampaigns::LaunchService.new(campaign).perform
       id = execution.recipients.first.id
       redis('SET', key, id, 'EX', 120)
       visible = concurrent(1) { JrcCampaigns::Recipient.exists?(redis('GET', key)) }
       expect(visible).to eq([false])
-      expect(writes).to eq(0)
+      expect(writes.call).to eq(0)
     end
     expect(concurrent(1) { JrcCampaigns::Recipient.exists?(redis('GET', key)) }).to eq([true])
-    expect(writes).to eq(1035)
+    expect(writes.call).to eq(1035)
     ids = execution.recipients.order(:id).ids
     expect(ids.size).to eq(1519)
-    execution.recipients.where(id: ids.first(1034)).update_all(status: 'sent', sent_at: Time.current)
+    # Set up historical rows without dispatch callbacks.
+    execution.recipients.where(id: ids.first(1034)).update_all(status: 'sent', sent_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
     expect(JrcCampaigns::Progress.for(execution)).to include(processed: 1034, pending: 485, progress: 68.07)
+    expect(described_class.new(campaign.reload, JrcCampaigns::PendingJobs.new).perform).to eq(0)
     travel 5.minutes
     concurrent(2) { described_class.new(JrcCampaigns::Campaign.find(campaign.id), JrcCampaigns::PendingJobs.new).perform }
-    expect(writes).to eq(1520)
+    expect(writes.call).to eq(1520)
+    expect(described_class.new(campaign.reload, JrcCampaigns::PendingJobs.new).perform).to eq(0)
+    expect(writes.call).to eq(1520)
     jobs = Sidekiq::ScheduledSet.new.select { |job| job.queue == queue } + Sidekiq::Queue.new(queue).to_a
     expect(jobs.map { |job| job.item['args'].first['arguments'].first }).to match_array(ids)
     recovered = campaign.events.where(event_type: 'step_requested').pluck(:recipient_id)
@@ -105,17 +257,18 @@ RSpec.describe JrcCampaigns::Recovery do
     expect(recovered.intersection(ids.first(1034))).to be_empty
     expect(execution.recipients.where("metadata ? 'dispatch_recovery'").count).to eq(485)
     first = ids.last
+    external_id = "synthetic-accepted-#{list_id}"
     calls = Queue.new
     allow(JrcCampaigns::TemplateRoute).to receive(:deliver) do
       calls << :sent
       sleep 0.1
-      'synthetic-accepted'
+      external_id
     end
     concurrent(2) { JrcCampaigns::DispatchStepJob.perform_now(first, step.id) }
     expect(calls.size).to eq(1)
     expect(execution.recipients.find(first).deliveries.count).to eq(1)
     2.times do
-      JrcCampaigns::StatusTrackerService.call(external_id: 'synthetic-accepted', inbox: inbox, status: 'failed',
+      JrcCampaigns::StatusTrackerService.call(external_id: external_id, inbox: inbox, status: 'failed',
                                               errors: [{ 'code' => 131_050, 'title' => 'Opt-out' }])
     end
     expect(account.jrc_campaign_blacklists.where(phone_number: execution.recipients.find(first).phone_number).count).to eq(1)

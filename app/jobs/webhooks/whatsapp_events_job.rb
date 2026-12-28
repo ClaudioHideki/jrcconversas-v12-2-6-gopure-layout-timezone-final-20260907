@@ -6,15 +6,18 @@ class Webhooks::WhatsappEventsJob < MutexApplicationJob
   retry_on LockAcquisitionError, wait: 2.seconds, attempts: 20
 
   def perform(params = {})
-    if params[:object] == 'whatsapp_business_account'
-      envelopes = Array(params[:entry]).flat_map do |entry|
-        Array(entry[:changes]).map { |change| params.merge(entry: [entry.merge(changes: [change])]) }
-      end
-      if envelopes.length > 1
-        envelopes.each { |envelope| perform(envelope) }
-        return
-      end
+    envelopes = whatsapp_envelopes(params)
+    if envelopes.length > 1
+      envelopes.each { |envelope| perform(envelope) }
+      return
     end
+
+    return if JrcCampaigns::QualityWebhook.handle(params)
+
+    route_whatsapp_event(params)
+  end
+
+  def route_whatsapp_event(params)
     channel = find_channel_from_whatsapp_business_payload(params)
 
     if channel_is_inactive?(channel)
@@ -35,7 +38,17 @@ class Webhooks::WhatsappEventsJob < MutexApplicationJob
     end
   end
 
+  def whatsapp_envelopes(params)
+    return [] unless params[:object] == 'whatsapp_business_account'
+
+    Array(params[:entry]).flat_map do |entry|
+      Array(entry[:changes]).map { |change| params.merge(entry: [entry.merge(changes: [change])]) }
+    end
+  end
+
   def process_events(channel, params)
+    value = params.dig(:entry, 0, :changes, 0, :value)
+    JrcCampaigns::MarketingRefusal.preferences(channel.inbox.account, value) if value && value[:user_preferences].present?
     if message_echo_event?(params)
       handle_message_echo(channel, params)
     else

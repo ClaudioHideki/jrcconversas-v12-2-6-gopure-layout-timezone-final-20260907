@@ -77,6 +77,9 @@ class JrcCampaigns::OfficialTestService
   end
 
   def record_failure(proxy)
+    if JrcCampaigns::MarketingRefusal.explicit?(proxy.provider_response.to_h.dig('error', 'code'), proxy.provider_error_message)
+      JrcCampaigns::MarketingRefusal.record(@inbox.account, @phone)
+    end
     failed = proxy.status.to_s == 'failed'
     @delivery.update!(status: failed ? 'failed' : 'unknown', failed_at: failed ? Time.current : nil,
                       error_code: proxy.provider_response.to_h.dig('error', 'code'),

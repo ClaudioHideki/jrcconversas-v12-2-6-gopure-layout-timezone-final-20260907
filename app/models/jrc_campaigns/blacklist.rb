@@ -31,6 +31,10 @@ class JrcCampaigns::Blacklist < ApplicationRecord
   validates :phone_number, presence: true, uniqueness: { scope: :account_id }
   before_validation :normalize_phone_number
 
+  def protected_refusal?
+    JrcCampaigns::MarketingRefusal::PROTECTED.include?(source) || reason.to_s.match?(/recusa|parar promo|131050|opt.out|cancelamento/i)
+  end
+
   private
 
   def normalize_phone_number

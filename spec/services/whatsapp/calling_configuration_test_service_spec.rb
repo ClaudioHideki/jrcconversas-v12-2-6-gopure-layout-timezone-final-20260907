@@ -183,6 +183,7 @@ RSpec.describe Whatsapp::CallingConfigurationTestService do
 
     context 'when Meta does not return a Calling status' do
       before do
+        stub_waba_phone_numbers([{ id: phone_number_id }])
         stub_request(:get, "#{graph_url}/#{phone_number_id}/settings")
           .with(headers: auth_headers, query: { fields: 'calling' })
           .to_return(status: 200, body: { calling: {} }.to_json, headers: json_headers)

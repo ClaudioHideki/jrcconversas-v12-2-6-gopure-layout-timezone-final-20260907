@@ -1,6 +1,8 @@
 require 'digest'
 
 class JrcCampaigns::ApprovalService
+  include JrcCampaigns::ApprovalCatalog
+
   CONFIGURATION_FIELDS = %w[delivery_channel name inbox_id trigger_type scheduled_at audience_type audience_config message_body rotation_mode
                             delay_min_seconds delay_max_seconds sending_window conversation_mode recurrence_config follow_up_config].freeze
 
@@ -34,6 +36,7 @@ class JrcCampaigns::ApprovalService
         reject!('A revisão está desatualizada. Revise novamente antes de aprovar.')
       end
 
+      verify_current_audience!
       check_sequence_time!
 
       campaign.update!(approved_by: user, approved_at: Time.current, approval_expires_at: approval_deadline, approved_digest: campaign.review_digest)
@@ -55,24 +58,18 @@ class JrcCampaigns::ApprovalService
     reject!('A campanha exige aprovação humana válida. Conteúdo, público ou configuração alterados. Revise e aprove novamente.')
   end
 
-  def verify_catalog!(inbox, catalog)
-    local = configuration.fetch('meta_templates').find { |row| row['inbox_id'] == inbox.id }
-    local.fetch('definitions').each do |item|
-      current = catalog.find { |candidate| candidate.values_at('name', 'language') == item.values_at('name', 'language') }
-      reject!('Modelo indisponível. Atualize os modelos da Meta.') unless current && current['status'] == 'APPROVED'
-      reject!('Modelo alterado. Sincronize e revise.') unless same_definition?(item, current)
-    end
-  end
-
   private
 
-  def same_definition?(first, second)
-    [first, second].map do |definition|
-      normalized_templates('meta_templates' => [{ 'definitions' => [definition] }])
-    end.uniq.one?
-  end
-
   attr_reader :campaign
+
+  def verify_current_audience!
+    return if campaign.sequence_stage?
+
+    rows = review_entries
+    return if rows.any? && review_data(rows)['recipients'].as_json == campaign.review_snapshot['recipients']
+
+    reject!('O público mudou desde a revisão. Reabra a revisão para conferir os destinatários.')
+  end
 
   def review_entries
     JrcCampaigns::AudienceResolver.new(campaign).entries
@@ -114,30 +111,18 @@ class JrcCampaigns::ApprovalService
   end
 
   def same_configuration?(original)
-    normalized_templates(original) == normalized_templates(configuration)
+    comparable(original) == comparable(configuration)
   end
 
-  # Compare copies only. The signature still covers the original, unmodified snapshot.
-  def normalized_templates(config)
-    result = config.deep_dup
-    Array(result['meta_templates']).each do |item|
-      Array(item['definitions']).each do |definition|
-        Array(definition['components']).each do |component|
-          next unless component['type'].to_s.casecmp?('HEADER') && component['format'].to_s.casecmp?('IMAGE')
-
-          example = component['example']
-          example.delete('header_handle') if example.is_a?(Hash)
-        end
-      end
-    end
-    result
+  def comparable(data)
+    value = normalized_templates(data.deep_dup)
+    time = value['scheduled_at']
+    value['scheduled_at'] = Time.iso8601(time).utc.iso8601(6) if time.present?
+    value
   end
 
   def configuration
-    result = campaign.as_json(only: CONFIGURATION_FIELDS).merge(
-      'steps' => campaign.steps.order(:position, :id).map { |step| step.as_json.except('created_at', 'updated_at') },
-      'inboxes' => campaign.campaign_inboxes.order(:position, :id).map { |link| link.as_json.except('created_at', 'updated_at') }
-    )
+    result = campaign.as_json(only: CONFIGURATION_FIELDS).merge(steps_and_inboxes)
     result['sequence'] = campaign.metadata if campaign.sequence_stage?
     add_connectors(result)
     add_templates(result)
@@ -145,6 +130,13 @@ class JrcCampaigns::ApprovalService
       result['sender_identity'] = JrcCampaigns::SenderIdentity.new(campaign).signature
     end
     result
+  end
+
+  def steps_and_inboxes
+    {
+      'steps' => campaign.steps.order(:position, :id).map { |step| step.as_json.except('created_at', 'updated_at') },
+      'inboxes' => campaign.campaign_inboxes.order(:position, :id).map { |link| link.as_json.except('created_at', 'updated_at') }
+    }
   end
 
   def validate_excel_fields!(entries)
@@ -203,18 +195,6 @@ class JrcCampaigns::ApprovalService
 
     result['broker_connectors'] = brokers.map do |connector|
       connector.public_configuration.merge('identity_revision' => connector.transport(campaign.created_by).fetch('identityRevision'))
-    end
-  end
-
-  def add_templates(result)
-    return unless @include_meta_definitions || campaign.review_snapshot.to_h.dig('configuration', 'meta_templates')
-
-    result['meta_templates'] = campaign.sending_inbox_links.filter_map do |link|
-      next unless link.inbox.channel.is_a?(Channel::Whatsapp)
-
-      { 'inbox_id' => link.inbox.id, 'definitions' => campaign.steps.select { |step| step.kind == 'template' }.map do |step|
-        JrcCampaigns::TemplateConfiguration.new(inbox: link.inbox, step: step.attributes).validate!
-      end }
     end
   end
 

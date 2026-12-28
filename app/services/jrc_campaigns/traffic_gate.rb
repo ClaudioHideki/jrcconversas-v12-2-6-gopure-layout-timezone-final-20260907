@@ -1,0 +1,167 @@
+class JrcCampaigns::TrafficGate
+  TIERS = { 'TIER_50' => 50, 'TIER_250' => 250, 'TIER_2K' => 2000, 'TIER_10K' => 10_000,
+            'TIER_100K' => 100_000, 'TIER_UNLIMITED' => 0 }.freeze
+  WINDOWS = { 'frequency' => 1, 'weekly' => 7, 'monthly' => 30 }.freeze
+
+  def initialize(recipient, delivery, info)
+    @recipient = recipient
+    @campaign = recipient.campaign
+    @delivery = delivery
+    @info = info
+    @profile = JrcCampaigns::HealthProfile.find_by(account_id: @campaign.account_id)
+  end
+
+  def reserve
+    return unless @profile
+
+    @profile.with_lock do
+      @rules = @profile.settings
+      @now = Time.current
+      decision = evaluate
+      @delivery.update!(metadata: @delivery.metadata.merge('reserved_at' => @now.to_i)) if decision.nil? && capacity_control?
+      decision
+    end
+  end
+
+  private
+
+  def capacity_control?
+    @rules['official'] || @rules.values_at('portfolio', 'batch', *WINDOWS.keys).any? { |value| value.to_i.positive? }
+  end
+
+  def evaluate
+    protection || frequency || rest || portfolio || batch
+  end
+
+  def protection
+    return if @rules['pause'].blank?
+
+    flagged = @profile.readings(@recipient.inbox, @info) & @rules['pause']
+    [:pause, "Proteção de qualidade WhatsApp: #{flagged.join(', ')}"] if flagged.any?
+  end
+
+  def contacts
+    @contacts ||= JrcCampaigns::Recipient.where(campaign: @campaign.account.jrc_campaigns.where(delivery_channel: 'whatsapp'))
+  end
+
+  def recent(days = 1)
+    since = @now - days.days
+    JrcCampaigns::Delivery.where(recipient: contacts).where.not(id: @delivery.id)
+                          .where("sent_at > ? OR (status IN ('sending','unknown') AND (metadata->>'reserved_at')::bigint > ?)", since, since.to_i)
+  end
+
+  def forms
+    JrcCampaigns::Response.phone_forms(@recipient.phone_number)
+  end
+
+  def frequency
+    WINDOWS.each do |field, days|
+      limit = @rules[field].to_i
+      next unless limit.positive?
+
+      scope = recent(days).where(recipient: contacts.where(phone_number: forms))
+      return [:skip, "Limite individual atingido em #{days * 24} horas."] if scope.limit(limit).count >= limit
+    end
+    nil
+  end
+
+  def rest
+    return unless @rules['progressive']
+
+    streak = restrictions
+    return if streak.empty?
+
+    hours = JrcCampaigns::AudienceInsights::HOURS.fetch(streak.size - 1)
+    at = [streak.first.failed_at, streak.first.sent_at].compact.max
+    [:skip, "Descanso individual de #{hours}h após restrição da Meta."] if at + hours.hours > @now
+  end
+
+  def restrictions
+    rows = contacts.where(phone_number: forms).where.not(id: @recipient.id)
+                   .where('failed_at > ? OR sent_at > ?', @now - 15.days, @now - 15.days)
+                   .order(Arel.sql('GREATEST(failed_at, sent_at) DESC')).limit(5)
+    rows.take_while { |row| JrcCampaigns::FailureReason.category(row.metadata['meta_error_code'], row.error_message) == 'marketing' }
+  end
+
+  def portfolio
+    limit = capacity
+    return [:pause, 'Limite oficial indisponível ou desatualizado. Consulte a Meta antes de retomar.'] if limit.nil?
+    return unless limit.positive?
+
+    phones = portfolio_contacts.where(id: recent.select(:recipient_id)).distinct.pluck(:phone_number).compact
+    return if phones.intersect?(forms)
+
+    unique = phones.to_set { |phone| JrcCampaigns::Response.phone_forms(phone).last }
+    [:pause, 'Limite compartilhado de contatos da conta em 24 horas atingido.'] if unique.size >= limit
+  end
+
+  def portfolio_contacts
+    raw_mapping = ENV['JRC_CAMPAIGN_PORTFOLIOS'].presence
+    return contacts unless raw_mapping
+
+    groups = JSON.parse(raw_mapping).fetch(@campaign.account_id.to_s, {})
+    return contacts unless groups.is_a?(Hash) && groups.any?
+    return contacts unless groups.all? { |id, value| id.match?(/\A\d+\z/) && value.is_a?(String) && value.present? }
+
+    waba = @recipient.inbox.channel.provider_config['business_account_id'].to_s
+    group = groups[waba]
+    return contacts if group.blank?
+
+    # Count unmapped or disconnected senders conservatively, never across tenants.
+    others = @campaign.account.inboxes.where(channel_type: 'Channel::Whatsapp').includes(:channel).select do |box|
+      key = box.channel&.provider_config.to_h['business_account_id'].to_s
+      groups[key].present? && groups[key] != group
+    end
+    contacts.where.not(inbox_id: others.map(&:id)).or(contacts.where(inbox_id: nil))
+  rescue JSON::ParserError, TypeError, NoMethodError
+    contacts
+  end
+
+  def capacity
+    local = @rules['portfolio'].to_i
+    return local unless @rules['official']
+
+    tier = TIERS[@profile.tier(@recipient.inbox)]
+    return unless tier
+
+    [local, tier].select(&:positive?).min || 0
+  end
+
+  def batch_history
+    scope = JrcCampaigns::Delivery.where(recipient: @recipient.execution.recipients).where.not(id: @delivery.id)
+    resumed = @campaign.events.where(event_type: 'traffic_resumed').maximum(:occurred_at)
+    resumed ? scope.where('updated_at > ?', resumed) : scope
+  end
+
+  def evaluate_batch(limit)
+    threshold = @rules['failure_percent'].to_i
+    return unless threshold.positive? || @rules['adaptive']
+
+    scope = batch_history
+    results = scope.where(status: %w[sent delivered read failed unknown]).order(id: :desc).limit(limit).pluck(:status)
+    return if results.size < limit
+
+    failures = results.count { |status| status.in?(%w[failed unknown]) }
+    @batch_limit = [limit - failures, 1].max if @rules['adaptive']
+    return unless threshold.positive?
+
+    [:pause, "Pausa preventiva: #{failures} falhas ou incertezas em #{limit} envios."] if failures * 100 >= threshold * limit
+  end
+
+  def batch
+    limit = @rules['batch'].to_i
+    return unless limit.positive?
+
+    risk = evaluate_batch(limit)
+    return risk if risk
+
+    batch_delay(@batch_limit || limit)
+  end
+
+  def batch_delay(limit)
+    interval = @rules.fetch('interval').minutes
+    times = recent.where(recipient: @campaign.recipients).pluck(:sent_at, Arel.sql("metadata->>'reserved_at'"))
+    times = times.map { |sent, reserved| sent || Time.zone.at(reserved.to_i) }.select { |at| at > @now - interval }.sort
+    [:wait, times[-limit] + interval + 1.second] if times.size >= limit
+  end
+end

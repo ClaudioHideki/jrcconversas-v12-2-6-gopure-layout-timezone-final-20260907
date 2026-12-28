@@ -584,6 +584,9 @@ Rails.application.routes.draw do
             end
           end
           namespace :jrc_campaigns do
+            resource :health, only: [:show, :update], controller: :health do
+              post :refresh
+            end
             resources :test_authorizations, only: [:index, :create, :destroy]
             resources :test_deliveries, only: [:index, :show]
             resources :consents, only: [:index, :create, :destroy] do

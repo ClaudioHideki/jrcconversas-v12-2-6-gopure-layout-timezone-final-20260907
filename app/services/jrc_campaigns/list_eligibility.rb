@@ -17,15 +17,18 @@ class JrcCampaigns::ListEligibility
     forms = numbers.flat_map { |number| JrcCampaigns::Response.phone_forms(number) }.uniq
     @stops = JrcCampaigns::Response.stops(account).where(phone: forms).pluck(:phone).to_set
     @blocked = account.contacts.where(blocked: true).pluck(:phone_number).to_set { |phone| JrcCampaigns::PhoneNormalizer.call(phone) }
-    records = JrcCampaigns::Consent.where(account: account, phone_number: numbers)
-    @revoked = records.where.not(revoked_at: nil).pluck(:phone_number).to_set - records.active.pluck(:phone_number)
+    records = JrcCampaigns::Consent.where(account: account, phone_number: forms)
+    @revoked = records.where.not(revoked_at: nil).pluck(:phone_number).to_set
+    @active = records.active.pluck(:phone_number).to_set
   end
 
   def rejection_reason(phone)
     return 'Telefone inválido.' unless phone.match?(/\A\+[1-9]\d{7,14}\z/)
-    return 'Promoções recusadas.' if JrcCampaigns::Response.phone_forms(phone).any? { |form| @stops.include?(form) }
-    return 'Contato bloqueado.' if @blocked.include?(phone)
-    return 'Consentimento positivo revogado para este destinatário.' if @revoked.include?(phone)
+
+    forms = JrcCampaigns::Response.phone_forms(phone).to_set
+    return 'Promoções recusadas.' if forms.intersect?(@stops)
+    return 'Contato bloqueado.' if forms.intersect?(@blocked)
+    return 'Consentimento positivo revogado para este destinatário.' if forms.intersect?(@revoked) && !forms.intersect?(@active)
 
     nil
   end

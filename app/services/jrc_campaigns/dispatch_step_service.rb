@@ -14,14 +14,12 @@ class JrcCampaigns::DispatchStepService
     prepare_dispatch
     delivery = recipient.deliveries.find_by(step: step)
     return reconcile_delivery(delivery) if delivery&.sent_at.present?
-
     return unless ready_for_delivery?(delivery)
 
     delivery = claim_delivery
-    return unless delivery
-    return if defer_for_campaign_state(delivery)
-
-    send_claimed(delivery)
+    send_claimed(delivery) if delivery && !defer_for_campaign_state(delivery)
+  rescue JrcCampaigns::MediaGuard::Unavailable => e
+    pause_for_media(delivery, e)
   rescue JrcCampaigns::EvolutionSafetyGate::Throttled => e
     retry_throttled(delivery, e)
   rescue JrcCampaigns::EvolutionSafetyGate::Halted => e
@@ -33,6 +31,12 @@ class JrcCampaigns::DispatchStepService
   private
 
   attr_reader :recipient, :step, :campaign, :inbox
+
+  def pause_for_media(delivery, error)
+    raise error if @provider_attempted || !delivery
+
+    JrcCampaigns::MediaGuard.pause!(campaign, delivery, recipient, error.message)
+  end
 
   def claim_delivery
     # Commit the claim before crossing the provider boundary. A crashed/overlapping
@@ -70,6 +74,7 @@ class JrcCampaigns::DispatchStepService
     campaign.reload
     return false if campaign.running?
 
+    @deferred_for_campaign_state = true
     recipient.with_lock do
       defer_recipient(delivery)
     end
@@ -80,6 +85,10 @@ class JrcCampaigns::DispatchStepService
     target = JrcCampaigns::ScheduleWindow.new(campaign).next_time(Time.current)
     return false unless target.future?
 
+    defer_until(delivery, target)
+  end
+
+  def defer_until(delivery, target)
     delivery.update!(status: 'queued')
     recipient.update!(status: 'queued', scheduled_at: target, metadata: recipient.metadata.to_h.merge('pending_step_id' => step.id))
     JrcCampaigns::DispatchStepJob.set(wait_until: target).perform_later(recipient.id, step.id)

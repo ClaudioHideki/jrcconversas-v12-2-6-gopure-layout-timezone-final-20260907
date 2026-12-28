@@ -8,8 +8,11 @@ class JrcCampaigns::AudienceConfirmation
   end
 
   def self.for_entries(entries, channel)
-    rows = entries.map { |entry| [entry.selection_key, entry.destination(channel)] }
-    fingerprint(rows)
+    fingerprint(rows_for(entries, channel))
+  end
+
+  def self.rows_for(entries, channel)
+    entries.map { |entry| [entry.selection_key, entry.destination(channel)] }
   end
 
   def self.fingerprint(rows)
@@ -24,8 +27,12 @@ class JrcCampaigns::AudienceConfirmation
     return false unless entries.is_a?(Array) && matches_selection?(entries)
     return true if confirmation.blank?
 
-    rows = entries.map { |entry| [selection_key(entry), entry['destination']] }
+    rows = snapshot_rows(entries)
     rows.any? && confirmation == self.class.fingerprint(rows)
+  end
+
+  def snapshot_rows(entries)
+    entries.map { |entry| [selection_key(entry), entry['destination']] }
   end
 
   def includes_recipient?(recipient)

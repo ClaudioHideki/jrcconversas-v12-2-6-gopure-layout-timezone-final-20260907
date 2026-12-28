@@ -12,6 +12,10 @@ RSpec.describe 'NICO commercial delegation' do
       metadata: { delegation_id: delegation.id, delegation_version: delegation.version })
   end
 
+  around do |example|
+    with_modified_env(FRONTEND_URL: 'https://gopure.example.test') { example.run }
+  end
+
   before { account.enable_features!('jrc_crm') }
 
   it 'leaves customer attendance to bots unless account delegation is explicitly enabled' do

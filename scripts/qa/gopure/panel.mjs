@@ -1,0 +1,174 @@
+import { build, preview } from 'vite';
+import vue from '@vitejs/plugin-vue';
+import { resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { createRequire } from 'node:module';
+import tailwind from 'tailwindcss';
+const { chromium } = createRequire(import.meta.url)('playwright-core');
+const root = resolve('scripts/qa/gopure');
+const opts = {
+  root,
+  configFile: false,
+  logLevel: 'error',
+  plugins: [vue()],
+  css: {
+    postcss: {
+      plugins: [
+        tailwind({
+          theme: { extend: { colors: { 'n-weak': '#ddd' } } },
+          content: [
+            './app/javascript/dashboard/routes/dashboard/jrcCampaigns/**/*.vue',
+          ],
+        }),
+      ],
+    },
+  },
+  resolve: {
+    alias: {
+      'dashboard/composables': root + '/api.js',
+      'shared/composables/useLocale': root + '/api.js',
+      dashboard: resolve('app/javascript/dashboard'),
+    },
+  },
+  preview: { host: '127.0.0.1', port: 4198 },
+};
+await build(opts);
+const server = await preview(opts);
+const browser = await chromium.launch({ headless: true });
+const child = spawn(
+  'bundle',
+  ['exec', 'ruby', 'scripts/nico-specs.rb', 'scripts/qa/gopure/panel_spec.rb'],
+  { stdio: ['pipe', 'pipe', 'inherit'] }
+);
+const finished = new Promise(resolve => child.on('exit', resolve));
+let p;
+try {
+  let cb;
+  const ready = new Promise(r => (cb = r));
+  createInterface({ input: child.stdout }).on('line', l => {
+    if (l.startsWith('@@')) cb(l.slice(2));
+    else if (l.trim()) console.log(l.slice(0, 175));
+  });
+  child.on('exit', () => cb('FAIL'));
+  if ((await ready) !== 'READY') throw Error('Rails fixture failed');
+  p = await browser.newPage({
+    timezoneId: 'America/Sao_Paulo',
+    viewport: { width: 1240, height: 850 },
+  });
+  p.setDefaultTimeout(15000);
+  p.on('dialog', d => d.accept());
+  await p.route('**/*', route =>
+    new URL(route.request().url()).hostname === '127.0.0.1'
+      ? route.continue()
+      : route.abort()
+  );
+  p.on('console', m => {
+    if (m.type() === 'error') console.log(m.text().slice(0, 150));
+  });
+  p.on('pageerror', e => console.log(e.message));
+  await p.exposeFunction('qa', async args => {
+    const resp = new Promise(r => (cb = r));
+    child.stdin.write(JSON.stringify(args) + '\n');
+    const data = JSON.parse(await resp);
+    console.log(args[0], args[1], data[0], data[1]?.errors);
+    return data;
+  });
+  await p.goto(server.resolvedUrls.local[0] + 'app/accounts/2/jrc-campanhas');
+  await p.waitForTimeout(1000);
+  const click = async text => p.getByText(text, { exact: true }).last().click();
+  await click('Central de Saúde do WhatsApp');
+  await p.locator('fieldset input[type=number]').nth(3).fill('2000');
+  await click('Salvar proteções para toda a conta');
+  await p.getByText('Configuração salva.').waitFor();
+  await p.screenshot({ path: 'tmp/isolated-qa/saude.png' });
+  await click('Central de Saúde do WhatsApp');
+  await click('Nova campanha');
+  await p.locator('input:visible').first().fill('Oferta QA');
+  await click('Importar CSV ou Excel');
+  const csv = [
+    'Telefone,Nome',
+    ...Array.from({ length: 4 }, (_, i) => '1199999888' + i + ',Teste ' + i),
+  ].join('\n');
+  await p
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({
+      name: 'qa.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(csv),
+    });
+  await click('Validar e usar estes contatos');
+  await p.waitForTimeout(900);
+  await p.screenshot({ path: 'tmp/isolated-qa/publico.png' });
+  await click('Próximo');
+  await p.getByText('Operação e agendamento', { exact: true }).waitFor();
+  await p.screenshot({ path: 'tmp/isolated-qa/config.png' });
+  const date = new Date(Date.now() + 4 * 86400000);
+  while ([6, 0].includes(date.getUTCDay()))
+    date.setUTCDate(date.getUTCDate() + 1);
+  const day = date.toISOString().slice(0, 10);
+  const schedule = async hour => {
+    await p
+      .locator('select:visible')
+      .filter({ has: p.locator('option', { hasText: /^Agendado$/ }) })
+      .first()
+      .selectOption({ label: 'Agendado' });
+    await p
+      .locator('input[type=datetime-local]:visible')
+      .first()
+      .fill(day + 'T' + hour + ':00');
+  };
+  const action = async label => {
+    await p
+      .getByRole('button', { name: 'Ações de Oferta QA', exact: true })
+      .first()
+      .click();
+    await p
+      .getByRole('button', { name: label, exact: typeof label === 'string' })
+      .last()
+      .click();
+  };
+  const saveAndApprove = async changed => {
+    await click('Próximo');
+    await p
+      .locator('select:visible')
+      .filter({ has: p.locator('option[value="approved::pt_BR"]') })
+      .first()
+      .selectOption('approved::pt_BR');
+    await click('Próximo');
+    await click('Salvar e revisar');
+    if (changed) await click('Confirmar novo público e revisar');
+    await p
+      .getByText(/^Revisei as mensagens/)
+      .locator('..')
+      .locator('input[type=checkbox]')
+      .check();
+    await click('Aprovar este público e configuração');
+    await action(/^Agendar para /);
+    await p.getByText('Agendada', { exact: true }).first().waitFor();
+  };
+  await schedule('14');
+  await saveAndApprove(true);
+  await action('Pausar');
+  await p.getByText('Pausada', { exact: true }).first().waitFor();
+  await action('Retomar');
+  await p.getByText('Agendada', { exact: true }).first().waitFor();
+  await action('Pausar');
+  await p.getByText('Pausada', { exact: true }).first().waitFor();
+  await action('Editar');
+  await click('Próximo');
+  await schedule('15');
+  await saveAndApprove(false);
+  await action('Relatório');
+  await p.getByText('Relatório da campanha', { exact: true }).first().waitFor();
+  await p.screenshot({ path: 'tmp/isolated-qa/report.png' });
+} catch (error) {
+  await p?.screenshot({ path: 'tmp/isolated-qa/failure.png' });
+  throw error;
+} finally {
+  child.stdin.end();
+  await browser.close();
+  server.httpServer.close();
+  if ((await finished) !== 0) throw Error('Rails panel spec failed');
+}

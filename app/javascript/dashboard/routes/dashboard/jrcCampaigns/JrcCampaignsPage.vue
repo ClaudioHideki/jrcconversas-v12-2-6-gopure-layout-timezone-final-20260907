@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import JrcCampaignsAPI from 'dashboard/api/jrcCampaigns';
 import { useAlert } from 'dashboard/composables';
+import CampaignHealth from './components/CampaignHealth.vue';
 import CampaignWizard from './components/CampaignWizard.vue';
 import CampaignReport from './components/CampaignReport.vue';
 import CampaignPerformanceChart from './components/CampaignPerformanceChart.vue';
@@ -462,6 +463,7 @@ onMounted(fetchData);
       </div>
 
       <template v-if="activeTab === 'dispatches'">
+        <CampaignHealth />
         <section class="rounded-2xl border border-n-weak bg-n-background p-4">
           <div
             class="grid gap-3 md:grid-cols-2 xl:grid-cols-[220px_1fr_190px_auto_auto]"

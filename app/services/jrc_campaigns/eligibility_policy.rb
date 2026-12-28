@@ -26,7 +26,7 @@ class JrcCampaigns::EligibilityPolicy
     reason = safety_rejection_reason
     return reason if reason
 
-    records = JrcCampaigns::Consent.where(account: account, phone_number: phone_number)
+    records = JrcCampaigns::Consent.where(account: account, phone_number: JrcCampaigns::Response.phone_forms(phone_number))
     return 'Consentimento positivo revogado para este destinatário.' if records.where.not(revoked_at: nil).exists? && !records.active.exists?
 
     nil
@@ -61,7 +61,7 @@ class JrcCampaigns::EligibilityPolicy
 
   def blocked_phone?
     account.contacts.where(blocked: true).where.not(phone_number: [nil, '']).pluck(:phone_number).any? do |number|
-      JrcCampaigns::PhoneNormalizer.call(number) == phone_number
+      JrcCampaigns::Response.phone_forms(phone_number).include?(JrcCampaigns::PhoneNormalizer.call(number))
     end
   end
 end

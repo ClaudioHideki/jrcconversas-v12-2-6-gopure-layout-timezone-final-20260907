@@ -1,6 +1,7 @@
 require 'csv'
 
 class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::JrcCampaigns::BaseController
+  include JrcCampaigns::CampaignExport
   include JrcCampaigns::AudiencePresentation
 
   include JrcCampaigns::CampaignParameters
@@ -18,8 +19,13 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   end
 
   def request_review
-    @campaign.request_review!
-    render json: serialize(@campaign).merge(review_snapshot: @campaign.review_snapshot)
+    change = JrcCampaigns::AudienceReview.new(@campaign).open(params[:audience_token])
+    if change
+      return render json: { audience_change: change, errors: [JrcCampaigns::AudienceConfirmation::MESSAGE] },
+                    status: :unprocessable_entity
+    end
+
+    render json: serialize(@campaign).merge(review_snapshot: @campaign.review_snapshot, insights: JrcCampaigns::AudienceInsights.new(@campaign).call)
   rescue ActiveRecord::RecordInvalid => e
     render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
   end
@@ -94,14 +100,25 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   end
 
   def update
-    return render_not_editable unless @campaign.editable?
+    @campaign.with_lock do
+      next render_not_editable unless @campaign.editable?
 
-    if @campaign.update(campaign_params)
-      reschedule_pending_launch if @campaign.scheduled? && @campaign.saved_change_to_scheduled_at?
+      scheduled = @campaign.scheduled? || @campaign.paused_schedule?
+      @campaign.assign_attributes(campaign_params)
+      if scheduled
+        unless @campaign.trigger_type == 'scheduled'
+          next render json: { errors: ['Escolha um novo agendamento futuro.'] }, status: :unprocessable_entity
+        end
+
+        @campaign.validate_launch_time!
+        @campaign.assign_attributes(status: 'draft', paused_at: nil, approved_digest: nil, approved_at: nil,
+                                    approved_by: nil, approval_expires_at: nil, review_digest: nil, review_snapshot: {})
+      end
+      @campaign.save!
       render json: serialize(@campaign.reload)
-    else
-      render json: { errors: @campaign.errors.full_messages }, status: :unprocessable_entity
     end
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
   end
 
   def destroy
@@ -128,6 +145,10 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
            status: :unprocessable_entity
   end
 
+  def export
+    export_campaign_csv
+  end
+
   def pause
     @campaign.pause!
     render json: serialize(@campaign)
@@ -136,6 +157,8 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   def resume
     @campaign.resume!
     render json: serialize(@campaign)
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
   end
 
   def cancel
@@ -165,30 +188,7 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
     render json: JrcCampaigns::ReportService.new(@campaign, page: params[:page], per_page: params[:per_page]).as_json
   end
 
-  def export
-    @progress = @campaign.executions.to_h { |execution| [execution.id, JrcCampaigns::Progress.for(execution)[:progress]] }
-    report_scope = @campaign.recipients.includes(:inbox, :execution)
-                            .select("jrc_campaign_recipients.*, NOT #{JrcCampaigns::Progress::PENDING} AS processed")
-    csv = CSV.generate(headers: true) do |output|
-      output << ['Nome', 'Canal', 'Destino', 'Telefone', 'E-mail', 'Caixa', 'Execução', 'Status', 'Agendado em', 'Enviado em', 'Entregue em',
-                 'Lido em', 'Respondido em', 'Erro', 'Processado', 'Recuperado', 'Código do provedor', 'Progresso da execução (%)']
-      report_scope.find_each do |recipient|
-        output << export_row(recipient)
-      end
-    end
-    send_data csv, filename: "jrc-campanha-#{@campaign.id}-relatorio.csv", type: 'text/csv; charset=utf-8'
-  end
-
   private
-
-  def export_row(recipient)
-    zone = @campaign.sending_window['timezone'].presence || 'UTC'
-    dates = %i[scheduled_at sent_at delivered_at read_at replied_at].map { |key| recipient.public_send(key)&.in_time_zone(zone)&.iso8601 }
-    [recipient.name, @campaign.delivery_channel, recipient.destination, recipient.phone_number, recipient.email,
-     recipient.inbox&.name, recipient.execution&.run_number, recipient.status, *dates, recipient.error_message,
-     recipient.processed,
-     recipient.metadata.key?('dispatch_recovery'), recipient.metadata['meta_error_code'], @progress[recipient.execution_id]]
-  end
 
   def scope
     Current.account.jrc_campaigns
@@ -200,12 +200,6 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
 
   def serialize(campaign)
     JrcCampaigns::CampaignSerializer.new(campaign).as_json
-  end
-
-  def reschedule_pending_launch
-    return unless @campaign.scheduled_at&.future?
-
-    @campaign.request_launch_job!
   end
 
   def render_not_editable

@@ -10,17 +10,20 @@ class JrcCampaigns::FailureReason
   def self.category(code, message)
     return CODES[code.to_s] if CODES.key?(code.to_s)
 
-    case message.to_s
-    when /healthy ecosystem/i then 'marketing'
-    when /part of an experiment/i then 'experiment'
-    when /undeliverable|unable to deliver/i then 'undeliverable'
-    when /opt.?out|blacklist|recusou|chosen to stop receiving/i then 'opt_out'
-    when /invalid (phone )?number|telefone inv[áa]lido|número inválido/i then 'invalid_number'
-    when /template.*reject/i then 'rejected_template'
-    when /tempor|timeout|indispon|unavailable/i then 'temporary'
-    when /internal|intern[ao]|ActiveRecord/i then 'internal'
-    when /provider|meta|whatsapp|twilio|360dialog|api|token|template|smtp|oauth|e-?mail/i then 'provider'
-    else 'other'
-    end
+    RULES.find { |pattern, _| pattern.match?(message.to_s) }&.last || 'other'
   end
+
+  RULES = {
+    /healthy ecosystem/i => 'marketing',
+    /part of an experiment/i => 'experiment',
+    /undeliverable|unable to deliver/i => 'undeliverable',
+    JrcCampaigns::MarketingRefusal::TEXT => 'opt_out',
+    /opt.?out|blacklist|recusou|chosen to stop receiving/i => 'opt_out',
+    /arquivo indisponível|mídia inválida|ActiveStorage|armazenamento/i => 'media',
+    /invalid (phone )?number|telefone inv[áa]lido|número inválido/i => 'invalid_number',
+    /template.*reject/i => 'rejected_template',
+    /tempor|timeout|indispon|unavailable/i => 'temporary',
+    /internal|intern[ao]|ActiveRecord/i => 'internal',
+    /provider|meta|whatsapp|twilio|360dialog|api|token|template|smtp|oauth|e-?mail/i => 'provider'
+  }.freeze
 end

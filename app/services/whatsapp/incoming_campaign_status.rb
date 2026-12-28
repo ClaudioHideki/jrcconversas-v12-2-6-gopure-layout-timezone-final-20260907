@@ -9,6 +9,7 @@ module Whatsapp::IncomingCampaignStatus
 
   def process_statuses
     @processed_params[:statuses].each do |status|
+      record_marketing_refusal(status)
       JrcCampaigns::MetaStatusService.record(inbox: inbox, external_id: status[:id], status: status[:status],
                                              errors: status[:errors], timestamp: status[:timestamp])
       next unless find_message_by_source_id(status[:id])
@@ -18,6 +19,12 @@ module Whatsapp::IncomingCampaignStatus
     rescue ArgumentError => e
       Rails.logger.warn("[WHATSAPP_STATUS] inbox_id=#{inbox.id} error_class=#{e.class}")
     end
+  end
+
+  def record_marketing_refusal(status)
+    return unless status[:status] == 'failed' && status[:recipient_id].present? && JrcCampaigns::MarketingRefusal.error(status[:errors])
+
+    JrcCampaigns::MarketingRefusal.record(inbox.account, status[:recipient_id])
   end
 
   def update_message_with_status(message, status)

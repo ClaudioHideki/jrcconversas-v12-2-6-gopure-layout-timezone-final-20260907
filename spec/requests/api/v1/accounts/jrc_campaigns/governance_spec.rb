@@ -32,7 +32,15 @@ RSpec.describe 'Campaign governance', type: :request do
     expect(response).to have_http_status(:not_found)
   end
 
+  it 'does not create an approvable review for an empty audience' do
+    post "#{base}/campaigns/#{campaign.id}/request_review", headers: admin.create_new_auth_token
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body.fetch('audience_change')).to include('current' => 0, 'token' => nil)
+    expect(campaign.reload.review_digest).to be_nil
+  end
+
   it 'requires a matching reviewed digest for explicit approval' do
+    create(:contact, account: account, phone_number: '+5511999999001')
     post "#{base}/campaigns/#{campaign.id}/request_review", headers: admin.create_new_auth_token
     expect(response).to have_http_status(:success)
     digest = response.parsed_body.fetch('review_digest')
@@ -45,7 +53,8 @@ RSpec.describe 'Campaign governance', type: :request do
 
   it 'records consent evidence and revokes it within the account' do
     post "#{base}/consents", headers: admin.create_new_auth_token,
-                             params: { consent: { phone_number: '+5511999999999', evidence: 'Customer form 2026-09-07', operator_confirmed: true } }, as: :json
+                             params: { consent: { phone_number: '+5511999999999', evidence: 'Customer form 2026-09-07', operator_confirmed: true } },
+                             as: :json
     expect(response).to have_http_status(:created)
     id = response.parsed_body.fetch('id')
     delete "#{base}/consents/#{id}", headers: admin.create_new_auth_token

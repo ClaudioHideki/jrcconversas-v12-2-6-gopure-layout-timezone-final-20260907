@@ -1,3 +1,4 @@
+import { useAlert } from 'dashboard/composables';
 import AuthAPI from '../api/auth';
 import BaseActionCableConnector from '../../shared/helpers/BaseActionCableConnector';
 import DashboardAudioNotificationHelper from './AudioAlerts/DashboardAudioNotificationHelper';
@@ -37,6 +38,10 @@ class ActionCableConnector extends BaseActionCableConnector {
     this.mentionUnreadCountsRetryTimer = null;
     this.filteredUnreadCountsRetryTimer = null;
     this.events = {
+      'campaign.quality': () =>
+        useAlert(
+          'Atenção à qualidade ou aos limites do WhatsApp. Confira a Central de Saúde com o administrador.'
+        ),
       'message.created': this.onMessageCreated,
       'message.updated': this.onMessageUpdated,
       'conversation.created': this.onConversationCreated,

@@ -1,5 +1,6 @@
 module JrcCampaigns::DispatchProviders
   include JrcCampaigns::DispatchConnectors
+  include JrcCampaigns::TrafficActions
 
   private
 
@@ -15,11 +16,7 @@ module JrcCampaigns::DispatchProviders
     channel = inbox.channel
     raise 'A caixa selecionada não é WhatsApp' unless channel.is_a?(Channel::Whatsapp)
 
-    if step.kind == 'template'
-      send_template(channel, delivery)
-    else
-      send_freeform(channel, delivery)
-    end
+    step.kind == 'template' ? send_template(channel, delivery) : send_freeform(channel, delivery)
   end
 
   def dispatch_email(delivery)
@@ -38,26 +35,45 @@ module JrcCampaigns::DispatchProviders
 
     return if defer_or_skip_promotion(delivery)
 
+    deadline = JrcCampaigns::OfferDeadline.decision(campaign, template_info)
+    return handle_limit(delivery, *deadline) if deadline
+
+    decision = JrcCampaigns::TrafficGate.new(recipient, delivery, template_info).reserve
+    return handle_limit(delivery, *decision) if decision
+    return if defer_or_skip_promotion(delivery)
+
+    deadline = JrcCampaigns::OfferDeadline.decision(campaign, template_info)
+    return handle_limit(delivery, *deadline) if deadline
+
     deliver_template(channel, template_info)
-  end
+  rescue ActiveRecord::RecordNotFound => e
+    raise if @provider_attempted || e.model != 'JrcCampaigns::MediaAsset'
 
-  def defer_or_skip_promotion(delivery)
-    return true if defer_for_campaign_state(delivery) || defer_for_send_window(delivery)
-
-    return false unless campaign.sequence_expired? || eligibility.safety_rejection_reason.present?
-
-    @deferred_for_campaign_state = true
-    skip_delivery(delivery, 'Janela encerrada ou promoções recusadas.')
-    true
+    raise JrcCampaigns::MediaGuard::Unavailable, 'Arquivo indisponível no armazenamento. Confira a mídia antes de retomar.'
   end
 
   def deliver_template(channel, template_info)
     proxy = JrcCampaigns::ProviderMessageProxy.new(kind: 'text', body: '')
     @provider_attempted = true
     external_id = JrcCampaigns::TemplateRoute.deliver(channel, recipient.phone_number, template_info, proxy)
-    raise proxy.external_error if external_id.blank? && proxy.external_error.present?
+    reject_meta_response!(proxy) if external_id.blank?
 
     external_id
+  end
+
+  def reject_meta_response!(proxy)
+    code = proxy.provider_response.to_h.dig('error', 'code')
+    message = proxy.provider_error_message.presence || proxy.external_error
+    if JrcCampaigns::MarketingRefusal.explicit?(code, message)
+      JrcCampaigns::MarketingRefusal.record(campaign.account, recipient.phone_number)
+    elsif JrcCampaigns::FailureReason.category(code, message) != 'marketing'
+      raise proxy.external_error if proxy.external_error.present?
+
+      return
+    end
+    @provider_attempted = false
+    recipient.update!(metadata: recipient.metadata.merge('meta_error_code' => code))
+    raise(message.presence || "Meta: #{code}")
   end
 
   def ensure_freeform_allowed!
@@ -78,7 +94,7 @@ module JrcCampaigns::DispatchProviders
 
     @provider_attempted = true
     external_id = channel.send_message(recipient.phone_number, proxy)
-    raise proxy.external_error if external_id.blank? && proxy.external_error.present?
+    reject_meta_response!(proxy) if external_id.blank?
 
     external_id
   end

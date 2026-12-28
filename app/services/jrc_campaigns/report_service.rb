@@ -7,6 +7,12 @@ class JrcCampaigns::ReportService
 
   def as_json
     scope = campaign.recipients.includes(:contact, :inbox, :execution, :deliveries).order(id: :desc)
+    page_json(scope)
+  end
+
+  private
+
+  def page_json(scope)
     total = scope.count
     recipients = scope.offset((page - 1) * per_page).limit(per_page).to_a
     @provider_error_codes = provider_error_codes(recipients)
@@ -17,13 +23,15 @@ class JrcCampaigns::ReportService
       health: health,
       executions: campaign.executions.map { |execution| execution_json(execution) },
       recipients: recipients.map { |recipient| recipient_json(recipient) },
-      pagination: { page: page, per_page: per_page, total: total, pages: (total.to_f / per_page).ceil }
+      pagination: pagination(total)
     }
   end
 
-  private
-
   attr_reader :campaign, :page, :per_page
+
+  def pagination(total)
+    { page: page, per_page: per_page, total: total, pages: (total.to_f / per_page).ceil }
+  end
 
   def summary
     JrcCampaigns::Progress.new(campaign.recipients).summary
@@ -34,12 +42,20 @@ class JrcCampaigns::ReportService
     {
       status: campaign.status, scheduled_at: campaign.scheduled_at, approved_at: campaign.approved_at,
       approval_expires_at: campaign.approval_expires_at, approval_valid: campaign.approval_valid?,
-      inboxes: campaign.sending_inbox_links.map { |link| link.inbox.name }, error: campaign.last_error,
+      inboxes: inbox_names, error: campaign.last_error,
       last_check: events.find_by(event_type: 'preflight')&.as_json(only: %i[occurred_at payload]),
       last_processing: campaign.recipients.maximum(:updated_at),
-      history: events.where(event_type: %w[launch_recovered monitor_alert publication_pending launch_failed recovery_limit])
-                     .limit(10).pluck(:occurred_at, :event_type, :payload)
+      history: recent_events(events)
     }
+  end
+
+  def inbox_names
+    campaign.sending_inbox_links.map { |link| link.inbox.name }
+  end
+
+  def recent_events(events)
+    events.where(event_type: %w[launch_recovered monitor_alert publication_pending launch_failed recovery_limit])
+          .limit(10).pluck(:occurred_at, :event_type, :payload)
   end
 
   def execution_json(execution)
@@ -55,8 +71,12 @@ class JrcCampaigns::ReportService
                                       .where(inboxes: { account_id: campaign.account_id },
                                              inbox_id: deliveries.map(&:inbox_id), external_id: deliveries.map(&:external_id), status: 'failed')
                                       .order(id: :desc)
+    codes_by_delivery(events)
+  end
+
+  def codes_by_delivery(events)
     events.pluck(:inbox_id, :external_id, :provider_errors).each_with_object({}) do |(inbox_id, external_id, errors), result|
-      code = Array(errors).first.to_h['code'].presence
+      code = (JrcCampaigns::MarketingRefusal.error(errors) || Array(errors).first).to_h['code'].presence
       result[[inbox_id, external_id]] ||= code.to_s if code
     end
   end
@@ -70,6 +90,7 @@ class JrcCampaigns::ReportService
     recipient.as_json(only: [:id, :name, :phone_number, :email, :destination, :source, :status, :scheduled_at, :sent_at, :delivered_at, :read_at,
                              :replied_at,
                              :failed_at, :error_message]).merge(
+                               failure_category: JrcCampaigns::FailureReason.category(recipient.metadata['meta_error_code'], recipient.error_message),
                                error_code: recipient_error_code(recipient) || recipient.metadata['meta_error_code'],
                                contact_id: recipient.contact_id,
                                inbox_id: recipient.inbox_id,

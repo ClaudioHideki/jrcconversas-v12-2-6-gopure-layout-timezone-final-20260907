@@ -17,8 +17,15 @@ class Api::V1::Accounts::JrcCampaigns::BlacklistsController < Api::V1::Accounts:
   end
 
   def destroy
-    @entry.destroy!
+    Current.account.with_lock do
+      @entry.reload
+      raise ArgumentError, 'Recusa protegida. Registre nova autorização individual com evidência.' if @entry.protected_refusal?
+
+      @entry.destroy!
+    end
     head :no_content
+  rescue ArgumentError => e
+    render json: { errors: [e.message] }, status: :unprocessable_entity
   end
 
   private

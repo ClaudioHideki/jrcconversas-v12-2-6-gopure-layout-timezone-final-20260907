@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_12_22_150000) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_28_193000) do
   # These extensions should be enabled to support this database
   enable_extension "pg_stat_statements"
   enable_extension "pg_trgm"
@@ -1549,6 +1549,15 @@ ActiveRecord::Schema[7.1].define(version: 2026_12_22_150000) do
     t.datetime "updated_at", null: false
     t.index ["campaign_id", "run_number"], name: "index_jrc_campaign_executions_on_campaign_id_and_run_number", unique: true
     t.index ["campaign_id"], name: "index_jrc_campaign_executions_on_campaign_id"
+  end
+
+  create_table "jrc_campaign_health_profiles", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.jsonb "settings", default: {}, null: false
+    t.jsonb "samples", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_jrc_campaign_health_profiles_on_account_id", unique: true
   end
 
   create_table "jrc_campaign_inboxes", force: :cascade do |t|
@@ -6540,6 +6549,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_12_22_150000) do
   add_foreign_key "jrc_campaign_events", "jrc_campaign_recipients", column: "recipient_id"
   add_foreign_key "jrc_campaign_events", "jrc_campaigns", column: "campaign_id"
   add_foreign_key "jrc_campaign_executions", "jrc_campaigns", column: "campaign_id"
+  add_foreign_key "jrc_campaign_health_profiles", "accounts", on_delete: :cascade
   add_foreign_key "jrc_campaign_inboxes", "inboxes"
   add_foreign_key "jrc_campaign_inboxes", "jrc_campaigns", column: "campaign_id"
   add_foreign_key "jrc_campaign_media_assets", "accounts"
