@@ -36,9 +36,7 @@ class JrcCampaigns::ApprovalService
         reject!('A revisão está desatualizada. Revise novamente antes de aprovar.')
       end
 
-      campaign.verify_protections!
-      verify_current_audience!
-      check_sequence_time!
+      verify_approval_conditions!
 
       campaign.update!(approved_by: user, approved_at: Time.current, approval_expires_at: approval_deadline, approved_digest: campaign.review_digest)
     end
@@ -62,6 +60,12 @@ class JrcCampaigns::ApprovalService
   private
 
   attr_reader :campaign
+
+  def verify_approval_conditions!
+    campaign.verify_protections!
+    verify_current_audience!
+    check_sequence_time!
+  end
 
   def verify_current_audience!
     return if campaign.sequence_stage?

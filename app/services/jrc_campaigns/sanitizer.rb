@@ -35,7 +35,7 @@ class JrcCampaigns::Sanitizer
   end
 
   def classify(data, phone, email)
-    normalized_phone = JrcCampaigns::PhoneNormalizer.call(phone)
+    normalized_phone = JrcCampaigns::PhoneNormalizer.for_import(phone)
     normalized_email = JrcCampaigns::EmailNormalizer.call(email)
     phone_status, phone_reason = classify_phone(normalized_phone, @seen_phones)
     email_status, email_reason = classify_email(normalized_email, @seen_emails)

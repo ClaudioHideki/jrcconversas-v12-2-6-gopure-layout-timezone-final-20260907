@@ -55,9 +55,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
 
     # Direct sales are valid when the business unit allows them.
     change_column_null :jrc_crm_sales_orders, :deal_id, true if table_exists?(:jrc_crm_sales_orders)
-    unless column_exists?(:jrc_crm_sales_orders, :source_type)
-      add_column :jrc_crm_sales_orders, :source_type, :string, null: false, default: 'proposal'
-    end
+    return if column_exists?(:jrc_crm_sales_orders, :source_type)
+
+    add_column :jrc_crm_sales_orders, :source_type, :string, null: false, default: 'proposal'
   end
 
   def configure_order_items
@@ -114,11 +114,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.date :competence_on
       t.date :issued_on
       t.date :due_on, null: false
-      t.bigint :subtotal_cents, null: false, default: 0
-      t.bigint :discount_cents, null: false, default: 0
-      t.bigint :tax_cents, null: false, default: 0
-      t.bigint :total_cents, null: false, default: 0
-      t.bigint :balance_cents, null: false, default: 0
+      %i[subtotal_cents discount_cents tax_cents total_cents balance_cents].each do |field|
+        t.bigint field, null: false, default: 0
+      end
       t.string :payment_method
       t.jsonb :snapshot, null: false, default: {}
       t.timestamps
@@ -157,9 +155,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.jsonb :rules, null: false, default: []
       t.timestamps
     end
-    if reverting? || !column_exists?(:jrc_crm_sales_commissions, :commission_program_id)
-      add_reference :jrc_crm_sales_commissions, :commission_program, foreign_key: { to_table: :jrc_crm_commission_programs }, index: true
-    end
+    return unless reverting? || !column_exists?(:jrc_crm_sales_commissions, :commission_program_id)
+
+    add_reference :jrc_crm_sales_commissions, :commission_program, foreign_key: { to_table: :jrc_crm_commission_programs }, index: true
   end
 
   def configure_sales_goal_fields

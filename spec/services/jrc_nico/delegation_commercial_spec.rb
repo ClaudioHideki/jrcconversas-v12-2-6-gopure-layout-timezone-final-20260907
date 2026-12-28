@@ -1,11 +1,11 @@
 require 'rails_helper'
 
-RSpec.describe 'JrcNico::Delegation commercial delegation' do
+RSpec.describe JrcNico::Delegation do
   let(:account) { create(:account, custom_attributes: { 'nico_enabled' => true, 'nico_customer_delegation_enabled' => true }) }
   let(:user) { create(:user, account: account, role: :administrator) }
   let(:conversation) { create(:conversation, account: account) }
   let(:operator) { JrcNico::OperatorSession.new(account: account, user: user) }
-  let(:delegation) { JrcNico::Delegation.find_by!(conversation: conversation) }
+  let(:delegation) { described_class.find_by!(conversation: conversation) }
   let(:notice) do
     JrcNico::Notice.publish!(
       account: account, user: user, conversation: conversation, event_key: SecureRandom.uuid,
@@ -23,7 +23,7 @@ RSpec.describe 'JrcNico::Delegation commercial delegation' do
   it 'leaves customer attendance to bots unless account delegation is explicitly enabled' do
     account.update!(custom_attributes: { 'nico_enabled' => true })
     expect { delegate([]) }.to raise_error(ArgumentError, /assistente interno/)
-    expect(JrcNico::Delegation.where(account: account)).to be_empty
+    expect(described_class.where(account: account)).to be_empty
   end
 
   def delegate(actions)

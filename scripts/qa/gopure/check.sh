@@ -71,10 +71,10 @@ case "$1" in
     run runtime_tests npm --prefix services/nico-runtime test
     run migration_db env POSTGRES_DATABASE=jrc_rel_sd_r345_preservation_test bundle exec rails db:create db:schema:load
     (export POSTGRES_DATABASE=jrc_rel_sd_r345_preservation_test; failure=0; spec r5 spec/migrations/extend_jrc_nico_helpdesk_delivery_spec.rb; exit "$failure") || failure=1
-    spec delegation spec/services/jrc_nico/commercial_delegation_spec.rb
+    spec delegation spec/services/jrc_nico/delegation_commercial_spec.rb
     pattern='jrc_nico|jrc_flow|mochi|nico_readiness' ;;
   desk)
-    spec desk_adapters spec/services/jrc_migrations/service_desk_adapters_spec.rb
+    spec desk_adapters spec/services/jrc_migrations/go_pure_historical_import_spec.rb
     pattern='service_desk' ;;
   operations)
     run crm_database env POSTGRES_DATABASE=gopure_crm_r2_test bundle exec rails db:create
@@ -97,7 +97,7 @@ case "$1" in
     exit "$failure" ;;
   *) exit 2 ;;
 esac
-mapfile -t files < <(find spec -type f -name '*_spec.rb' | grep -Ei "$pattern" | grep -Ev '/(jrc_nico/commercial_delegation|migrations/extend_jrc_nico_helpdesk_delivery|jrc_migrations/service_desk_adapters|migrations/jrc_crm_commercial_cycle)_spec.rb$' | sort)
+mapfile -t files < <(find spec -type f -name '*_spec.rb' | grep -Ei "$pattern" | grep -Ev '/(jrc_nico/delegation_commercial|migrations/extend_jrc_nico_helpdesk_delivery|jrc_migrations/go_pure_historical_import|migrations/jrc_crm_commercial_cycle)_spec.rb$' | sort)
 (( ${#files[@]} > 0 )) || exit 3
 for ((i=0; i<${#files[@]}; i+=35)); do
   spec "$1-$i" "${files[@]:i:35}"

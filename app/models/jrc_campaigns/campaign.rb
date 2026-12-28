@@ -184,15 +184,8 @@ class JrcCampaigns::Campaign < ApplicationRecord
 
   def verify_protections!
     JrcCampaigns::QualityPolicy.check!(self)
-    verify_media!
-  rescue JrcCampaigns::ScheduleGuard::Closed => e
-    errors.add(:base, e.message)
-    raise ActiveRecord::RecordInvalid, self
-  end
-
-  def verify_media!
     JrcCampaigns::MediaGuard.check!(self)
-  rescue JrcCampaigns::MediaGuard::Unavailable => e
+  rescue JrcCampaigns::ScheduleGuard::Closed, JrcCampaigns::MediaGuard::Unavailable => e
     errors.add(:base, e.message)
     raise ActiveRecord::RecordInvalid, self
   end

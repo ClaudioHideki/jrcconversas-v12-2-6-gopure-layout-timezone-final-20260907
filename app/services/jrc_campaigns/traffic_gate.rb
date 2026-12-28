@@ -74,8 +74,12 @@ class JrcCampaigns::TrafficGate
   end
 
   def recent(days = 1)
-    since = @now - days.days
-    JrcCampaigns::Delivery.where(recipient: contacts).where.not(id: @delivery.id)
+    self.class.usage(@campaign, @now - days.days).where.not(id: @delivery.id)
+  end
+
+  def self.usage(campaign, since)
+    contacts = JrcCampaigns::Recipient.where(campaign: campaign.account.jrc_campaigns.where(delivery_channel: 'whatsapp'))
+    JrcCampaigns::Delivery.where(recipient: contacts)
                           .where("sent_at > ? OR (status IN ('sending','unknown') AND (metadata->>'reserved_at')::bigint > ?)", since, since.to_i)
   end
 
@@ -122,56 +126,7 @@ class JrcCampaigns::TrafficGate
   end
 
   def portfolio
-    limit = capacity
-    return [:pause, 'Limite oficial indisponível ou desatualizado. Consulte a Meta antes de retomar.'] if limit.nil?
-    return unless limit.positive?
-
-    phones = portfolio_contacts.where(id: recent.select(:recipient_id)).distinct.pluck(:phone_number).compact
-    return if phones.intersect?(forms)
-
-    unique = phones.to_set { |phone| JrcCampaigns::Response.phone_forms(phone).last }
-    [:pause, 'Limite compartilhado de contatos da conta em 24 horas atingido.'] if unique.size >= limit
-  end
-
-  def portfolio_contacts
-    raw_mapping = ENV['JRC_CAMPAIGN_PORTFOLIOS'].presence
-    return contacts unless raw_mapping
-
-    groups = portfolio_mapping(raw_mapping)
-    waba = @recipient.inbox.channel.provider_config['business_account_id'].to_s
-    group = groups[waba]
-    return contacts if group.blank?
-
-    excluding_other_groups(groups, group)
-  rescue JSON::ParserError, TypeError, NoMethodError
-    contacts
-  end
-
-  def portfolio_mapping(raw_mapping)
-    groups = JSON.parse(raw_mapping).fetch(@campaign.account_id.to_s, {})
-    return {} unless groups.is_a?(Hash)
-    return {} unless groups.all? { |id, value| id.match?(/\A\d+\z/) && value.is_a?(String) && value.present? }
-
-    groups
-  end
-
-  def excluding_other_groups(groups, group)
-    # Count unmapped or disconnected senders conservatively, never across tenants.
-    others = @campaign.account.inboxes.where(channel_type: 'Channel::Whatsapp').includes(:channel).select do |box|
-      key = box.channel&.provider_config.to_h['business_account_id'].to_s
-      groups[key].present? && groups[key] != group
-    end
-    contacts.where.not(inbox_id: others.map(&:id)).or(contacts.where(inbox_id: nil))
-  end
-
-  def capacity
-    local = @rules['portfolio'].to_i
-    return local unless @rules['official']
-
-    tier = TIERS[@profile.tier(@recipient.inbox)]
-    return unless tier
-
-    [local, tier].select(&:positive?).min || 0
+    JrcCampaigns::PortfolioWindow.new(@campaign, @recipient.inbox, @profile, recent).decision(@recipient.phone_number)
   end
 
   def batch_history

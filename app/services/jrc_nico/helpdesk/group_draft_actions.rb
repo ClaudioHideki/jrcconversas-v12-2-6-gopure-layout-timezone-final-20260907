@@ -10,8 +10,8 @@ class JrcNico::Helpdesk::GroupDraftActions
     @context = JrcNico::Helpdesk::Context.new(access.membership).administrator!
     raise Pundit::NotAuthorizedError unless command&.persisted? && command.session.user_id == @context.member.user_id
 
-    @approval = JrcNico::Helpdesk::Approval.where(account: access.account, command: command, approver: @context.member)
-      .find_by!(event_id: command.execution_context.fetch('helpdesk_event_id'))
+    approvals = JrcNico::Helpdesk::Approval.where(account: access.account, command: command, approver: @context.member)
+    @approval = approvals.find_by!(event_id: command.execution_context.fetch('helpdesk_event_id'))
     @event = @context.event(@approval.event_id)
     refresh_sources!
   end
@@ -48,21 +48,25 @@ class JrcNico::Helpdesk::GroupDraftActions
       @native.cohort.contacts.each(&:lock!)
       refresh_sources!
 
-      existing = @context.account.jrc_campaigns.where("metadata -> 'nico_helpdesk' ->> 'event_id' = ?", @event.id.to_s).exists?
+      existing = @context.account.jrc_campaigns.exists?(["metadata -> 'nico_helpdesk' ->> 'event_id' = ?", @event.id.to_s])
       raise ArgumentError, 'Incident event already has a native campaign draft' if existing
 
-      list = JrcCampaigns::Sanitizer.new(
-        account: @context.account, user: @context.member.user,
-        name: @command.arguments.fetch('name'), entries: @native.cohort.entries, include_channel_statuses: false
-      ).perform
-      row = @context.account.jrc_campaigns.create!(
-        name: @command.arguments.fetch('name'), created_by: @context.member.user,
-        status: 'draft', trigger_type: 'manual', audience_type: 'sanitized_list', inbox_id: nil,
-        audience_config: { 'sanitized_list_id' => list.id }, metadata: { 'nico_helpdesk' => draft_origin }
-      )
-      row.campaign_inboxes.create!(inbox: @native.inbox, enabled: false)
-      result(row, 'jrc_campaigns_index')
+      save_draft
     end
+  end
+
+  def save_draft
+    list = JrcCampaigns::Sanitizer.new(
+      account: @context.account, user: @context.member.user,
+      name: @command.arguments.fetch('name'), entries: @native.cohort.entries, include_channel_statuses: false
+    ).perform
+    row = @context.account.jrc_campaigns.create!(
+      name: @command.arguments.fetch('name'), created_by: @context.member.user,
+      status: 'draft', trigger_type: 'manual', audience_type: 'sanitized_list', inbox_id: nil,
+      audience_config: { 'sanitized_list_id' => list.id }, metadata: { 'nico_helpdesk' => draft_origin }
+    )
+    row.campaign_inboxes.create!(inbox: @native.inbox, enabled: false)
+    result(row, 'jrc_campaigns_index')
   end
 
   def create_knowledge
@@ -81,13 +85,17 @@ class JrcNico::Helpdesk::GroupDraftActions
   def campaign_result
     row = @context.account.jrc_campaigns.find(@command.result.fetch('id'))
     list = @context.account.jrc_campaign_sanitized_lists.find(row.audience_config.fetch('sanitized_list_id'))
-    actual = list.entries.order(:id).map { |entry| [entry.name, entry.phone_number, entry.email, entry.normalized_email, entry.metadata] }
-    expected = @native.cohort.entries.map { |entry| [entry.fetch('name'), entry.fetch('phone'), nil, nil, entry.except('name', 'phone')] }
+    verify_entries!(list)
     link = row.campaign_inboxes.find_by!(inbox_id: @native.inbox.id)
-    raise Pundit::NotAuthorizedError unless list.created_by_id == @context.member.user_id && actual == expected
     raise Pundit::NotAuthorizedError unless valid_draft?(row) && valid_origin?(row) && valid_link?(row, link)
 
     row
+  end
+
+  def verify_entries!(list)
+    actual = list.entries.order(:id).map { |entry| [entry.name, entry.phone_number, entry.email, entry.normalized_email, entry.metadata] }
+    expected = @native.cohort.entries.map { |entry| [entry.fetch('name'), entry.fetch('phone'), nil, nil, entry.except('name', 'phone')] }
+    raise Pundit::NotAuthorizedError unless list.created_by_id == @context.member.user_id && actual == expected
   end
 
   def valid_draft?(row)

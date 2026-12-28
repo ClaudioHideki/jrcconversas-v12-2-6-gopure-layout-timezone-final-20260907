@@ -42,6 +42,10 @@ class JrcCampaigns::Diagnostic
     affected = rows.count { |row| row[:restrictions].positive? }
     repeated = rows.count { |row| row[:restrictions] > 1 }
     check(affected.positive? ? 'yellow' : 'green', "Última tentativa restrita: #{affected} · Consecutivas: #{repeated}")
+    engagement(rows)
+  end
+
+  def engagement(rows)
     text = "Entregas: #{rows.sum { |r| r[:delivered] }} · Leituras: #{rows.sum { |r| r[:read] }} · Respostas: #{rows.sum { |r| r[:replied] }}"
     check(rows.any? { |row| row[:last_attempt] } ? 'green' : 'gray', text)
   end
@@ -52,10 +56,14 @@ class JrcCampaigns::Diagnostic
     return unless inbox.channel_type == 'Channel::Whatsapp' && inbox.channel.provider == 'whatsapp_cloud'
 
     @campaign.steps.select { |step| step.kind == 'template' }.each { |step| template(link, step) }
+    assess_limits(inbox, rows)
+  end
+
+  def assess_limits(inbox, rows)
     rules = @profile&.rules_for(inbox) || {}
     conflicts(inbox)
     strategy(rules, rows)
-    capacity(inbox, rules)
+    capacity(inbox, rows)
   end
 
   def template(link, step)
@@ -86,10 +94,22 @@ class JrcCampaigns::Diagnostic
     color == 'GREEN' ? 'green' : 'yellow'
   end
 
-  def capacity(inbox, rules)
-    tier = @profile&.tier(inbox)
-    text = "Limite da Meta: #{tier || 'indisponível'} · Limite local: #{rules['portfolio'].to_i.nonzero? || 'desativado'}"
-    check(tier ? 'green' : 'gray', text)
+  def capacity(inbox, rows)
+    return check('gray', 'Limite compartilhado sem configuração.') unless @profile
+
+    usage = JrcCampaigns::TrafficGate.usage(@campaign, projected_at - 24.hours)
+    data = JrcCampaigns::PortfolioWindow.new(@campaign, inbox, @profile, usage).estimate(rows.pluck(:phone))
+    limit = data[:limit]
+    return check('red', 'Limite oficial indisponível. Atualize a consulta à Meta.') unless limit
+    return check('gray', 'Sem teto numérico configurado para o portfólio.') if limit.zero?
+
+    available = [limit - data[:used], 0].max
+    level = available < data[:additional] ? 'yellow' : 'green'
+    check(level, "Portfólio: #{available} de #{limit} livres · Até #{data[:additional]} novos contatos. Confira antes de enviar.")
+  end
+
+  def projected_at
+    [Time.current, @campaign.scheduled_at].compact.max
   end
 
   def conflicts(inbox)
@@ -124,6 +144,6 @@ class JrcCampaigns::Diagnostic
     hours = rules['rest_hours'].to_i
     streak = [row[:restrictions], 5].min
     hours = [hours, JrcCampaigns::AudienceInsights::HOURS[streak - 1]].max if rules['progressive'] && streak.positive?
-    row[:last_attempt] + hours.hours > [Time.current, @campaign.scheduled_at].compact.max
+    row[:last_attempt] + hours.hours > projected_at
   end
 end

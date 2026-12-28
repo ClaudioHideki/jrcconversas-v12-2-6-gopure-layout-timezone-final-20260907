@@ -1,5 +1,7 @@
 module JrcFlows::NativeResponderHooks
   module Rules
+    private
+
     %i[send_message send_attachment assign_agent assign_team remove_assigned_agent remove_assigned_team change_status
        resolve_conversation open_conversation pending_conversation snooze_conversation mute_conversation].each do |action|
       define_method(action) do |params|
@@ -11,10 +13,7 @@ module JrcFlows::NativeResponderHooks
       rescue JrcFlows::OwnershipGuard::Closed, JrcFlows::OwnershipEffects::Duplicate
         nil
       end
-      private action
     end
-
-    private
 
     def send_webhook_event(urls)
       return unless JrcFlows::OwnershipGuard.allowed_local?(@conversation.account_id, @conversation.inbox_id)
@@ -55,18 +54,9 @@ module JrcFlows::NativeResponderHooks
   end
 
   module BotWebhook
-    def perform(url, payload, webhook_type = :agent_bot_webhook, secret: nil, delivery_id: nil,
-                native_account_id: nil, native_inbox_id: nil, native_bot_id: nil, native_epoch_id: nil)
-      inbox = Inbox.find_by(id: native_inbox_id, account_id: native_account_id)
-      bot = AgentBot.find_by(id: native_bot_id)
-      raise JrcFlows::OwnershipGuard::Closed, 'FLOW_NATIVE_JOB_PROVENANCE_REQUIRED' unless inbox && bot && delivery_id &&
-                                                                                           bot.outgoing_url == url && bot.secret == secret
-
-      scope = JrcFlows::NativeResponders.scope_for(inbox)
-      if (scope&.state == 'FENCED') && !(native_epoch_id && native_epoch_id == scope.current_epoch_id)
-        raise JrcFlows::OwnershipGuard::Closed, 'FLOW_NATIVE_JOB_EPOCH_CHANGED'
-      end
-
+    def perform(url, payload, webhook_type = :agent_bot_webhook, **options)
+      inbox, bot = verified_source(url, options)
+      secret, delivery_id = options.values_at(:secret, :delivery_id)
       # Only retries scheduled for an explicit retryable HTTP response receive a new ledger slot.
       # A replay of the same attempt keeps its reference and its external idempotency key.
       attempt = exception_executions.to_h.fetch([Webhooks::Trigger::RetryableError].to_s, 0)
@@ -75,6 +65,27 @@ module JrcFlows::NativeResponderHooks
       JrcFlows::NativeResponders.perform(inbox: inbox, path: 'agent-bot-webhook', reference: reference, kind: 'EXTERNAL', bot: bot) do
         super(url, payload, webhook_type, secret: secret, delivery_id: delivery_id)
       end
+    end
+
+    private
+
+    def verified_source(url, options)
+      inbox = Inbox.find_by(id: options[:native_inbox_id], account_id: options[:native_account_id])
+      bot = AgentBot.find_by(id: options[:native_bot_id])
+      unless inbox && bot && options[:delivery_id] && bot.outgoing_url == url && bot.secret == options[:secret]
+        raise JrcFlows::OwnershipGuard::Closed, 'FLOW_NATIVE_JOB_PROVENANCE_REQUIRED'
+      end
+
+      verify_epoch(inbox, options[:native_epoch_id])
+      [inbox, bot]
+    end
+
+    def verify_epoch(inbox, epoch)
+      scope = JrcFlows::NativeResponders.scope_for(inbox)
+      return unless scope&.state == 'FENCED'
+      return if epoch && epoch == scope.current_epoch_id
+
+      raise JrcFlows::OwnershipGuard::Closed, 'FLOW_NATIVE_JOB_EPOCH_CHANGED'
     end
   end
 

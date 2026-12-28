@@ -82,10 +82,20 @@ try {
   await p.waitForTimeout(1000);
   const click = async text => p.getByText(text, { exact: true }).last().click();
   await click('Central de Saúde do WhatsApp');
+  await p.getByLabel(/Monitorar a qualidade/).check();
   await p.getByLabel(/Contatos únicos em 24h por portfólio/).first().fill('2000');
   await click('Salvar proteções para toda a conta');
   await p.getByText('Configuração salva.').waitFor();
   await p.screenshot({ path: 'tmp/isolated-qa/saude.png' });
+  for (const [color, name] of [['Crítico','red'], ['Atenção','yellow'], ['Saudável','green']]) {
+    await click('Consultar Meta agora');
+    const quality = p.locator('p').filter({ hasText: 'Qualidade do número' }).filter({hasText:color});
+    await quality.first().waitFor();
+    await quality.first().scrollIntoViewIfNeeded();
+    await p.screenshot({path:'tmp/isolated-qa/qualidade-'+name+'.png'});
+  }
+  await click('Alertas recentes por campanha');
+  await p.screenshot({path:'tmp/isolated-qa/alertas.png'});
   await click('Central de Saúde do WhatsApp');
   await click('Nova campanha');
   await p.locator('input:visible').first().fill('Oferta QA');
@@ -146,6 +156,7 @@ try {
     await p.screenshot({path:'tmp/isolated-qa/diagnostico-'+(changed?'novo':'editado')+'.png',fullPage:true});
     await click('Salvar e revisar');
     if (changed) {
+      await click('Confirmar novo público e revisar');
       await p.getByText(/^Revisei as mensagens/).waitFor();
       await p.getByText('+5511999998880', {exact:true}).waitFor({state:'detached'});
       await p.getByText('+5511999998881', {exact:true}).waitFor();
@@ -155,6 +166,9 @@ try {
       .locator('..')
       .locator('input[type=checkbox]')
       .check();
+    await click('Histórico e simulação de descanso');
+    await p.screenshot({path:'tmp/isolated-qa/simulacao.png'});
+    await p.screenshot({path:'tmp/isolated-qa/revisao-'+(changed?'novo':'editado')+'.png'});
     await click('Aprovar este público e configuração');
     await action(/^Agendar para /);
     await p.getByText('Agendada', { exact: true }).first().waitFor();
@@ -163,6 +177,7 @@ try {
   await saveAndApprove(true);
   await action('Pausar');
   await p.getByText('Pausada', { exact: true }).first().waitFor();
+  await p.screenshot({path:'tmp/isolated-qa/pausa.png'});
   await action('Retomar');
   await p.getByText('Agendada', { exact: true }).first().waitFor();
   await action('Pausar');
@@ -171,6 +186,7 @@ try {
   await click('Próximo');
   await schedule('15');
   await saveAndApprove(false);
+  await p.screenshot({path:'tmp/isolated-qa/reagendamento.png'});
   await action('Relatório');
   await p.getByText('Relatório da campanha', { exact: true }).first().waitFor();
   await p.screenshot({ path: 'tmp/isolated-qa/report.png' });

@@ -1,6 +1,7 @@
 class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController
   include Sift
   include GopureContactDirectory
+  include GopureRelationshipSummary
 
   rescue_from ActionController::BadRequest, with: :render_bad_directory_request
 
@@ -143,13 +144,13 @@ class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController
   end
 
   def assign_company
-    if Current.account.feature_enabled?('jrc_customer_master') && params[:company_id].present?
-      authorize :directory, :access?, policy_class: JrcCustomers::DirectoryPolicy
-      companies = JrcCrm::CorporateCoverage.new(account: Current.account, user: Current.user).companies(Current.account.master_companies)
-      company = companies.find(params[:company_id])
-      @contact.company_id = company.id
-      @contact.additional_attributes = @contact.additional_attributes.merge('company_name' => company.name)
-    end
+    return unless Current.account.feature_enabled?('jrc_customer_master') && params[:company_id].present?
+
+    authorize :directory, :access?, policy_class: JrcCustomers::DirectoryPolicy
+    companies = JrcCrm::CorporateCoverage.new(account: Current.account, user: Current.user).companies(Current.account.master_companies)
+    company = companies.find(params[:company_id])
+    @contact.company_id = company.id
+    @contact.additional_attributes = @contact.additional_attributes.merge('company_name' => company.name)
   end
 
   def build_contact_inbox

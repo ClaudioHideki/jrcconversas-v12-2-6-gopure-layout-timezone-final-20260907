@@ -5,6 +5,8 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   include JrcCampaigns::AudiencePresentation
 
   include JrcCampaigns::CampaignParameters
+  include JrcCampaigns::DiagnosticEndpoint
+  include JrcCampaigns::DraftParameters
 
   rescue_from JrcCustomers::CampaignFilter::InvalidFilter do |exception|
     render json: { error: exception.message }, status: :unprocessable_entity
@@ -52,13 +54,6 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
       campaign_id: params[:campaign_id],
       delivery_channel: params[:delivery_channel]
     ).as_json
-  end
-
-  def diagnostic
-    campaign = params[:campaign_id].present? ? scope.find(params[:campaign_id]) : diagnostic_draft
-    render json: JrcCampaigns::Diagnostic.new(campaign).call
-  rescue ArgumentError, KeyError
-    render json: { errors: ['Confira o público, a caixa e os campos da mensagem.'] }, status: :unprocessable_entity
   end
 
   def audience_preview
@@ -196,16 +191,6 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   end
 
   private
-
-  def diagnostic_draft
-    attrs = campaign_params.to_h
-    %w[steps_attributes campaign_inboxes_attributes].each do |key|
-      attrs[key] = Array(attrs[key]).reject { |item| item['_destroy'] }.map { |item| item.except('id') }
-    end
-    campaign = scope.new(attrs.except('inbox_id'))
-    campaign.campaign_inboxes.each { |link| link.inbox = Current.account.inboxes.find(link.inbox_id) }
-    campaign
-  end
 
   def scope
     Current.account.jrc_campaigns
