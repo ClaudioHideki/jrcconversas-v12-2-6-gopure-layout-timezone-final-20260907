@@ -30,17 +30,21 @@ import JrcCampaignsAPI from 'dashboard/api/jrcCampaigns';
 import { useAlert } from 'dashboard/composables';
 
 const props = defineProps({
+  health: { type: Object, default: null },
   campaign: { type: Object, default: null },
   metadata: { type: Object, required: true },
   initialSanitizedListId: { type: [Number, String], default: null },
 });
-
 const emit = defineEmits([
   'close',
   'saved',
   'reviewRequested',
   'refreshSenders',
 ]);
+const healthLabel = row =>
+  row
+    ? [row.color, row.status, row.availability].join(' · ')
+    : '⚪ Sem leitura';
 const { t } = useI18n();
 const panelColors = [
   'border-n-blue-6 border-t-4 border-t-n-blue-9 bg-n-blue-2',
@@ -2346,6 +2350,9 @@ watch(
                             class="block break-words text-base font-medium text-n-slate-12"
                           >
                             {{ inbox.name }}
+                            <small v-if="health?.[inbox.id]" class="block">
+                              {{ healthLabel(health[inbox.id].number) }}
+                            </small>
                           </span>
                           <span
                             class="block break-words text-sm tabular-nums text-n-slate-12"
@@ -3027,6 +3034,23 @@ watch(
                         {{ selectedSendingInboxes[0].template_sync.last_error }}
                       </span>
                     </p>
+                    <div v-for="box in selectedSendingInboxes" :key="box.id">
+                      <p
+                        v-if="health?.[box.id]"
+                        class="rounded-lg border border-n-weak p-2 text-sm"
+                      >
+                        {{ box.name }} ·
+                        {{
+                          healthLabel(
+                            health[box.id].models[
+                              activeMessage.template_name +
+                                '/' +
+                                activeMessage.template_language
+                            ]
+                          )
+                        }}
+                      </p>
+                    </div>
                     <MetaTemplateEditor
                       :columns="excelFields"
                       :inbox-id="selectedInboxIds[0]"

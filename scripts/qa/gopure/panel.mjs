@@ -81,7 +81,8 @@ try {
   await p.goto(server.resolvedUrls.local[0] + 'app/accounts/2/jrc-campanhas');
   await p.waitForTimeout(1000);
   const click = async text => p.getByText(text, { exact: true }).last().click();
-  await click('Central de Saúde do WhatsApp');
+  await p.screenshot({path:'tmp/isolated-qa/principal.png'});
+  await click('Saúde do WhatsApp');
   await p.getByLabel(/Monitorar a qualidade/).check();
   await p.getByLabel(/Contatos únicos em 24h por portfólio/).first().fill('2000');
   for (const [name, value] of [['Máximo do piloto', '5'], ['Mensagens por lote','20'], ['Intervalo entre lotes','5'], ['Redução do lote','50']]) {
@@ -102,11 +103,16 @@ try {
   await p.getByText('Monitoramento ativo · Vermelho pausa o envio', {exact:true}).waitFor();
   await p.locator('fieldset').filter({hasText:'Monitoramento ativo'}).screenshot({path:'tmp/isolated-qa/protecoes.png'});
   await p.reload();
-  await click('Central de Saúde do WhatsApp');
+  await click('Saúde do WhatsApp');
   await click('Alertas recentes por campanha');
   await p.getByText(/Número RED/).first().waitFor();
   await p.screenshot({path:'tmp/isolated-qa/historico.png',fullPage:true});
-  await click('Central de Saúde do WhatsApp');
+  for (const n of [15,30,7]) {
+    await click(n+' dias');
+    await p.screenshot({path:'tmp/isolated-qa/periodo-'+n+'.png',fullPage:true});
+  }
+  await click('Disparos');
+  await p.screenshot({path:'tmp/isolated-qa/aba-alertas.png'});
   await click('Nova campanha');
   await p.locator('input:visible').first().fill('Oferta QA');
   await click('Importar CSV ou Excel');
@@ -160,6 +166,7 @@ try {
       .filter({ has: p.locator('option[value="approved::pt_BR"]') })
       .first()
       .selectOption('approved::pt_BR');
+    await p.screenshot({path:'tmp/isolated-qa/modelo.png'});
     await click('Próximo');
     await p.getByText(/Público original:/).first().waitFor();
     await p.getByText(/Aprovação da Meta: APPROVED/).first().waitFor();

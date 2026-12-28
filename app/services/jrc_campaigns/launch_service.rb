@@ -5,6 +5,7 @@ class JrcCampaigns::LaunchService
 
   def perform(expected_at: nil)
     state = nil
+    JrcCampaigns::QualityMonitor.before_launch(campaign) if campaign.running? || (campaign.scheduled? && campaign.scheduled_at&.past?)
     campaign.with_lock do
       next if expected_at && (!campaign.scheduled? || campaign.scheduled_at.to_i != expected_at.to_i)
       next if campaign.scheduled? && campaign.scheduled_at.future?
@@ -47,6 +48,7 @@ class JrcCampaigns::LaunchService
       end
     end
     campaign.ensure_approved! unless campaign.scheduled?
+    JrcCampaigns::QualityPolicy.check!(campaign) unless campaign.scheduled?
     if campaign.scheduled?
       JrcCampaigns::ScheduleGuard.check!(campaign)
       JrcCampaigns::Preflight.new(campaign).check!(workers: false)

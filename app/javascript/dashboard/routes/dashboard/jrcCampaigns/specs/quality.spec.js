@@ -17,14 +17,19 @@ const open = async overrides => {
   };
   api.health.mockResolvedValue({
     data: {
-      settings: {},
+      settings: { monitor: true },
+      alerts: [['WhatsApp', 'now', 'test']],
+      catalog: {
+        1: {
+          number: { color: 'GREEN', status: 'CONNECTED' },
+          models: { sale: { color: 'YELLOW', status: 'PAUSED' } },
+        },
+      },
       samples: { 1: [sample] },
       inboxes: { 1: 'Synthetic' },
     },
   });
   const wrapper = mount(CampaignHealth);
-  wrapper.element.open = true;
-  await wrapper.trigger('toggle');
   await flushPromises();
   return wrapper;
 };
@@ -36,6 +41,10 @@ describe('WhatsApp health', () => {
     expect(wrapper.text()).toContain('Atenção');
     expect(wrapper.text()).toContain('PAUSED');
     expect(wrapper.text()).toContain('MARKETING');
+    expect(wrapper.emitted('update')[0][0]).toMatchObject({
+      indicator: '🔴',
+      alerts: 1,
+    });
   });
   it.each([{ error: true }, { at: 1 }])(
     'does not display a healthy state for %o',

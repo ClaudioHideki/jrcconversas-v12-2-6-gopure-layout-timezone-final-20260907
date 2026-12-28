@@ -1,24 +1,35 @@
 class JrcCampaigns::QualityMonitor
   class QueryError < StandardError; end
 
+  def self.before_launch(campaign)
+    return unless campaign.whatsapp?
+
+    profile = JrcCampaigns::HealthProfile.find_by(account: campaign.account)
+    return unless profile&.settings&.fetch('monitor', false)
+
+    ids = campaign.sending_inbox_links.map { |link| link.inbox.id }
+    new(profile).refresh(mode: :launch, boxes: ids)
+  end
+
   def initialize(profile)
     @profile = profile
     @account = profile.account
   end
 
-  def refresh(periodic: false)
+  def refresh(periodic: false, mode: nil, boxes: nil)
     @alert = false
-    @account.inboxes.where(channel_type: 'Channel::Whatsapp').find_each do |inbox|
-      next unless inbox.channel.provider == 'whatsapp_cloud'
+    @cadence = JrcCampaigns::QualityCadence.new(@profile)
+    mode ||= periodic ? :periodic : :manual
+    scope = @account.inboxes.where(channel_type: 'Channel::Whatsapp')
+    scope = scope.where(id: boxes) if boxes
+    scope.find_each do |inbox|
+      next unless inbox.channel&.provider == 'whatsapp_cloud'
 
-      next if periodic && recent?(inbox)
-
-      @config = inbox.channel.provider_config
-      sample = snapshot
-      sample['activity'] = activity(inbox)
-      previous = @profile.record!(inbox, sample)
-      notify_change(sample, previous)
+      refresh_box(inbox, mode)
     end
+    return self.class.alert(@account) if mode == :launch && @alert
+    return if mode == :launch
+
     risks = JrcCampaigns::ScheduleRisk.new(@profile).check
     self.class.alert(@account) if @alert || risks
   end
@@ -34,11 +45,26 @@ class JrcCampaigns::QualityMonitor
 
   private
 
-  def recent?(inbox)
-    sample = @profile.samples.dig(inbox.id.to_s, 0)
-    return false unless @profile.fresh?(sample, inbox)
+  def refresh_box(inbox, mode)
+    connection = JrcCampaigns::HealthProfile.connection
+    key = -inbox.id.to_i
+    locked = connection.select_value("SELECT pg_try_advisory_lock(#{key})")
+    return unless locked && @cadence.due?(inbox, mode)
 
-    sample['at'] > (@profile.settings.fetch('refresh_minutes', 15).minutes.ago + 30.seconds).to_f
+    @profile.reload
+    collect(inbox) if @cadence.due?(inbox, mode)
+  ensure
+    connection.execute("SELECT pg_advisory_unlock(#{key})") if locked
+  end
+
+  def collect(inbox)
+    @config = inbox.channel.provider_config
+    sample = snapshot
+    sample['waba'] = @config['business_account_id']
+    previous = @profile.samples.dig(inbox.id.to_s, 0)
+    sample['failures'] = previous.to_h['failures'].to_i + 1 if sample['error']
+    sample['activity'] = activity(inbox)
+    notify_change(sample, @profile.record!(inbox, sample))
   end
 
   def activity(inbox)

@@ -81,7 +81,7 @@ RSpec.describe JrcCampaigns::QualityPolicy do
 
   it 'runs the scheduled worker at the configured cadence and supports a forced refresh' do
     account.enable_features!('jrc_campaigns')
-    profile.configure!('monitor' => true, 'refresh_minutes' => 15)
+    profile.configure!('monitor' => true, 'idle_minutes' => 15)
     observe('GREEN', 'GREEN')
     root = "https://graph.facebook.com/#{Whatsapp::GraphApiVersion.current}"
     headers = { 'Content-Type' => 'application/json' }
@@ -95,6 +95,9 @@ RSpec.describe JrcCampaigns::QualityPolicy do
     travel 5.minutes
     JrcCampaigns::QualityJob.perform_now
     expect(profile.reload.readings(inbox, info).first).to eq('RED')
+    JrcCampaigns::QualityJob.perform_now(profile.id)
+    expect(phone).to have_been_requested.once
+    travel 6.seconds
     JrcCampaigns::QualityJob.perform_now(profile.id)
     expect(phone).to have_been_requested.twice
     expect(profile.reload.settings.fetch('notices').size).to eq(1)

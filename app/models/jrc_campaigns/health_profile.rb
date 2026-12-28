@@ -44,11 +44,19 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
     rules
   end
 
-  def configure!(values)
-    minutes = Integer(values.fetch('refresh_minutes', 15))
-    raise ArgumentError unless [5, 10, 15, 20, 30].include?(minutes)
+  CADENCE = { 'idle_minutes' => 30, 'refresh_minutes' => 15, 'running_minutes' => 5 }.freeze
 
-    limits = limits_for(values).merge('refresh_minutes' => minutes)
+  def cadence(values)
+    CADENCE.to_h do |key, default|
+      minutes = Integer(values.fetch(key, default))
+      raise ArgumentError unless [5, 10, 15, 20, 30].include?(minutes)
+
+      [key, minutes]
+    end
+  end
+
+  def configure!(values)
+    limits = limits_for(values).merge(cadence(values))
     colors = Array(values['pause'])
     raise ArgumentError if (colors - (COLORS - ['GREEN'])).any?
 
@@ -93,7 +101,7 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
   end
 
   def alertable?(sample, previous)
-    return false if sample.except('at', 'activity') == previous.to_h.except('at', 'activity')
+    return false if sample.except('at', 'activity', 'failures') == previous.to_h.except('at', 'activity', 'failures')
 
     tier_missing?(sample) || sample['error'] || sample['number'] != 'GREEN' || sample['status'] != 'CONNECTED' || issues(sample).any?
   end

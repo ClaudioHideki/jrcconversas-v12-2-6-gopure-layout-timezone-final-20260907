@@ -1,12 +1,45 @@
 <script setup>
-import { onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from 'dashboard/api/jrcCampaigns';
 
 defineProps({ campaigns: { type: Array, default: () => [] } });
-defineEmits(['action']);
+const emit = defineEmits(['action', 'update']);
 const now = ref(Date.now());
-const expanded = ref(false);
+const days = ref(7);
+const dayLabel = 'dias';
+const cadenceFields = {
+  idle_minutes: 'Sem campanha ativa',
+  refresh_minutes: 'Campanha na próxima hora',
+  running_minutes: 'Campanha em andamento',
+};
+const range = history =>
+  history.filter(point => point.at * 1000 >= now.value - days.value * 86400000);
+const badge = result => {
+  const all = Object.values(result.catalog || {}).flatMap(box => [
+    box.number,
+    ...Object.values(box.models),
+  ]);
+  const problem = row =>
+    ['RED'].includes(row.color) ||
+    ['PAUSED', 'DISABLED', 'REJECTED', 'DISCONNECTED', 'BANNED'].includes(
+      row.status
+    );
+  if (all.some(problem)) return '🔴';
+  if (all.some(row => row.color === 'YELLOW')) return '🟡';
+  if (
+    !result.settings.monitor ||
+    !all.length ||
+    all.some(
+      row =>
+        row.color !== 'GREEN' || !['APPROVED', 'CONNECTED'].includes(row.status)
+    )
+  )
+    return '⚪';
+  return '🟢';
+};
+const describe = row =>
+  [row?.status, row?.availability].filter(Boolean).join(' · ');
 const unavailable = ref(false);
 
 const expired = sample =>
@@ -73,6 +106,20 @@ const run = async action => {
       rules.value
     );
     unavailable.value = false;
+    emit('update', {
+      catalog: response.data.catalog,
+      indicator: badge(response.data),
+      alerts: response.data.alerts?.length,
+    });
+    if (action === 'poll' && data.value) {
+      Object.keys(selected.value).forEach(id => {
+        const current = data.value.samples[id]?.[selected.value[id]];
+        if (current)
+          selected.value[id] = response.data.samples[id]?.findIndex(
+            point => point.at === current.at
+          );
+      });
+    }
     if (action === 'poll') {
       data.value = response.data;
       return;
@@ -80,6 +127,8 @@ const run = async action => {
     data.value = response.data;
     rules.value = {
       overrides: {},
+      idle_minutes: 30,
+      running_minutes: 5,
       weekly: 0,
       monthly: 0,
       failure_percent: 0,
@@ -99,7 +148,10 @@ const run = async action => {
     selected.value = {};
     if (action === 'save') note.value = 'Configuração salva.';
   } catch (e) {
-    if (action !== 'save') unavailable.value = true;
+    if (action !== 'save') {
+      unavailable.value = true;
+      emit('update', { indicator: '⚪', alerts: data.value?.alerts?.length });
+    }
     note.value =
       e.response?.data?.errors?.[0] ||
       'Não foi possível consultar ou salvar a configuração.';
@@ -109,22 +161,28 @@ const run = async action => {
 };
 const timer = setInterval(() => {
   now.value = Date.now();
-  if (expanded.value && data.value && !busy.value) run('poll');
+  if (!busy.value) run(data.value ? 'poll' : 'show');
 }, 15000);
+onMounted(() => run('show'));
 onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
-  <details
-    class="mb-4 rounded-xl border border-n-weak p-4"
-    @toggle="
-      expanded = $event.target.open;
-      if (expanded) run(data ? 'poll' : 'show');
-    "
-  >
-    <summary class="cursor-pointer font-semibold">
-      {{ labelFor('TITLE') }}
-    </summary>
+  <section class="mb-4 rounded-xl border border-n-weak p-4">
+    <h2 class="text-lg font-semibold">{{ labelFor('TITLE') }}</h2>
+    <div class="my-3 flex flex-wrap gap-2">
+      <button
+        v-for="n in [7, 15, 30]"
+        :key="n"
+        type="button"
+        :aria-pressed="days === n"
+        class="rounded-lg border px-3 py-2"
+        :class="days === n ? 'bg-emerald-700 text-white' : 'border-n-weak'"
+        @click="days = n"
+      >
+        {{ n }} {{ dayLabel }}
+      </button>
+    </div>
     <p role="status">{{ busy ? 'Consultando…' : note }}</p>
     <div v-if="data" class="mt-3 grid gap-3">
       <div>
@@ -185,6 +243,29 @@ onUnmounted(() => clearInterval(timer));
           {{ id }} · {{ date(Date.parse(at) / 1000) }} · {{ reason }}
         </p>
       </details>
+      <p v-if="!data.settings.monitor" class="font-semibold text-amber-700">
+        {{ 'Monitoramento desativado' }}
+      </p>
+      <div
+        v-for="(box, id) in data.catalog"
+        :key="id"
+        class="rounded-lg border border-n-weak p-3"
+      >
+        <strong>{{ data.inboxes[id] }} · {{ box.phone }}</strong>
+        <p>
+          {{
+            unavailable
+              ? '⚪ Sem conexão com o servidor'
+              : box.number.color + ' · ' + describe(box.number)
+          }}
+          · {{ box.minutes }} {{ labelFor('MINUTES') }}
+        </p>
+        <p v-if="!box.fresh">{{ '⚪ Dados antigos ou indisponíveis' }}</p>
+        <p v-for="(model, name) in box.models" :key="name">
+          {{ name }} ·
+          {{ unavailable ? '⚪' : model.color + ' · ' + describe(model) }}
+        </p>
+      </div>
       <p v-if="!Object.keys(data.samples).length">{{ labelFor('EMPTY') }}</p>
       <section
         v-for="(history, id) in data.samples"
@@ -197,7 +278,7 @@ onUnmounted(() => clearInterval(timer));
           :aria-label="labelFor('NUMBER_HISTORY')"
         >
           <button
-            v-for="(point, i) in history"
+            v-for="(point, i) in range(history)"
             :key="point.at"
             type="button"
             :title="date(point.at) + ' · ' + color(point, point.number, i)"
@@ -231,12 +312,16 @@ onUnmounted(() => clearInterval(timer));
             :key="name"
             class="my-2 border-t border-n-weak pt-2"
           >
-            <div class="flex h-6 items-end gap-1" :aria-label="name">
+            <div
+              class="flex h-6 items-end gap-1 overflow-x-auto"
+              :aria-label="name"
+            >
               <button
-                v-for="(point, i) in history.slice(0, 24)"
+                v-for="(point, i) in range(history)"
+                v-show="point.templates?.[name]"
                 :key="point.at"
                 type="button"
-                class="w-3 rounded-t"
+                class="w-3 shrink-0 rounded-t"
                 :style="bar(point, name, i)"
                 :title="
                   date(point.at) +
@@ -293,9 +378,9 @@ onUnmounted(() => clearInterval(timer));
           />
           {{ labelFor('MONITOR') }}
         </label>
-        <label>
-          {{ labelFor('QUERY') }}
-          <select v-model="rules.refresh_minutes" :disabled="!rules.monitor">
+        <label v-for="(label, key) in cadenceFields" :key="key">
+          {{ label }}
+          <select v-model="rules[key]" :disabled="!rules.monitor">
             <option
               v-for="minutes in [5, 10, 15, 20, 30]"
               :key="minutes"
@@ -387,5 +472,5 @@ onUnmounted(() => clearInterval(timer));
         </button>
       </fieldset>
     </div>
-  </details>
+  </section>
 </template>

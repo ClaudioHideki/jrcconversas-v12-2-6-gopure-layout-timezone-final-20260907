@@ -5,13 +5,13 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
     settings = profile&.settings || {}
     alerts = (alerts + Array(settings['notices'])).sort_by { |_, at, _| at.to_time }.last(100).reverse
     render json: { alerts: alerts, settings: settings.except('notices'), samples: profile&.samples || {},
-                   inboxes: Current.account.inboxes.where(channel_type: 'Channel::Whatsapp').pluck(:id, :name).to_h,
+                   inboxes: cloud_inboxes, catalog: cloud_catalog(profile),
                    blocked: Current.account.jrc_campaign_blacklists.count }
   end
 
   def update
     profile = JrcCampaigns::HealthProfile.create_or_find_by!(account: Current.account)
-    fields = %i[refresh_minutes monitor adaptive official progressive] + JrcCampaigns::HealthProfile::LIMITS.keys
+    fields = %i[idle_minutes running_minutes refresh_minutes monitor adaptive official progressive] + JrcCampaigns::HealthProfile::LIMITS.keys
     values = params.require(:settings).permit(*fields, pause: [], overrides: {})
     profile.configure!(values.to_h)
     show
@@ -26,6 +26,21 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
   end
 
   private
+
+  def cloud_channels
+    @cloud_channels ||= Current.account.inboxes.where(channel_type: 'Channel::Whatsapp').includes(:channel)
+                                      .select { |box| box.channel&.provider == 'whatsapp_cloud' }
+  end
+
+  def cloud_inboxes
+    cloud_channels.to_h { |box| [box.id, box.name] }
+  end
+
+  def cloud_catalog(profile)
+    profile ||= JrcCampaigns::HealthProfile.new(account: Current.account, settings: {}, samples: {})
+    cadence = JrcCampaigns::QualityCadence.new(profile)
+    cloud_channels.to_h { |box| [box.id, JrcCampaigns::HealthOverview.new(profile, box, cadence).call] }
+  end
 
   def recent_events
     scope = JrcCampaigns::Event.where(campaign: Current.account.jrc_campaigns, event_type: %w[monitor_alert schedule_risk])

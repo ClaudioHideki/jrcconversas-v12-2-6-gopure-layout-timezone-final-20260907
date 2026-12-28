@@ -34,6 +34,8 @@ const analytics = ref({
 });
 const loading = ref(false);
 const analyticsLoading = ref(false);
+const health = ref(null);
+const healthTitle = 'Saúde do WhatsApp';
 const activeTab = ref('dispatches');
 const showWizard = ref(false);
 const editingCampaign = ref(null);
@@ -73,6 +75,7 @@ const tabs = computed(() => [
     label: t('JRC_CAMPAIGNS.TABS.REPORTS'),
     icon: 'i-lucide-chart-no-axes-column-increasing',
   },
+  { key: 'health', label: healthTitle, icon: 'i-lucide-heart-pulse' },
 ]);
 
 const dashboardMetrics = computed(() => [
@@ -458,12 +461,20 @@ onMounted(fetchData);
           @click="activeTab = tab.key"
         >
           <span class="size-4" :class="[tab.icon]" />
-          {{ tab.label }}
+          <span>{{ tab.label }}</span>
+          <span v-if="tab.key === 'health'" role="status">
+            {{ health?.indicator || '⚪' }} · {{ health?.alerts || 0 }}
+          </span>
         </button>
       </div>
 
+      <CampaignHealth
+        v-show="activeTab === 'health'"
+        :campaigns="campaigns"
+        @update="health = $event"
+        @action="runAction"
+      />
       <template v-if="activeTab === 'dispatches'">
-        <CampaignHealth :campaigns="campaigns" @action="runAction" />
         <section class="rounded-2xl border border-n-weak bg-n-background p-4">
           <div
             class="grid gap-3 md:grid-cols-2 xl:grid-cols-[220px_1fr_190px_auto_auto]"
@@ -900,7 +911,7 @@ onMounted(fetchData);
         @use-list="openFromList"
       />
       <BlacklistPanel v-else-if="activeTab === 'blacklist'" />
-      <template v-else>
+      <template v-else-if="activeTab === 'reports'">
         <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 class="text-2xl font-semibold text-n-slate-12">
@@ -1183,6 +1194,7 @@ onMounted(fetchData);
     <CampaignWizard
       v-if="showWizard"
       :campaign="editingCampaign"
+      :health="health?.catalog"
       :metadata="metadata"
       :initial-sanitized-list-id="initialListId"
       @close="closeWizard"

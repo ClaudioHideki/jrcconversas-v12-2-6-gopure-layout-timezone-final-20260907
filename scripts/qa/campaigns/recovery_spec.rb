@@ -172,6 +172,19 @@ RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable R
     campaign
   end
 
+  it 'selects the cadence for idle, upcoming and running campaigns by sender' do
+    profile = monitoring
+    observe(profile, 'GREEN', 'GREEN')
+    cadence = -> { JrcCampaigns::QualityCadence.new(profile).minutes(inbox) }
+    expect(cadence.call).to eq(30)
+    scheduled = schedule_synthetic(30.minutes.from_now)
+    expect(cadence.call).to eq(15)
+    scheduled.pause!
+    expect(cadence.call).to eq(30)
+    JrcCampaigns::LaunchService.new(fixture(3)).perform
+    expect(cadence.call).to eq(5)
+  end
+
   it 'alerts once for five schedules, blocks approval and protects the paused campaign' do
     travel_to Time.zone.parse('2026-12-28 14:00 UTC')
     profile = monitoring
