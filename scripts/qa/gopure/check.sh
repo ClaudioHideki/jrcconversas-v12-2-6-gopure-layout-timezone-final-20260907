@@ -12,7 +12,13 @@ run() {
   echo "$name exit=$rc"
   grep -E '^[[:space:]]*[0-9]+ examples?, [0-9]+ failures?|^ +Tests +[0-9]|^ +Test Files +[0-9]|^spec/[^ ]+:[0-9]+|^rspec ./spec/|^app/[^ ]+:[0-9]+' "$out/$name.log" | cut -c1-180 | tail -40 || true
   if ((rc)); then
-    grep -E 'Error|Exception|Failure|failed|^FAIL|^Caused by' "$out/$name.log" | cut -c1-150 | head -12 || true
+    if [[ -s "$out/$name.json" ]]; then
+      ruby -rjson -e 'JSON.parse(File.read(ARGV.first)).fetch("examples", []).select { |e| e["status"]=="failed" }.first(40).each { |e| puts [e["file_path"],e["line_number"],e.dig("exception","message").to_s.gsub(/\s+/," ")[0,420]].join(":") }' "$out/$name.json"
+    fi
+    if [[ "$name" == rubocop || "$name" == eslint ]]; then
+      grep -E '^== |^[CWFER]:|error ' "$out/$name.log" | cut -c1-165 | head -130 || true
+    fi
+    grep -E 'Error|Exception|Failure|failed|^FAIL|^Caused by|Timeout|waiting for|^ +at |^ +❯' "$out/$name.log" | cut -c1-150 | head -12 || true
   fi
   if ((rc != 0 && failure == 0)); then failure=$rc; fi
   return 0
@@ -26,6 +32,15 @@ if [[ $1 == frontend ]]; then
   mapfile -t vue < tmp/lint-vue
   run eslint node_modules/.bin/eslint "${vue[@]}"
   run build node_modules/.bin/vite build --mode test
+  run commercial node_modules/.bin/vitest run --config vitest.commercial.config.ts
+  run quick node_modules/.bin/vitest run --config vitest.quickReplies.config.ts --minWorkers=1 --maxWorkers=1
+  run compose node_modules/.bin/vitest run --config vitest.proposalCompose.config.ts --minWorkers=1 --maxWorkers=1
+  run widgets node_modules/.bin/vitest run WootWriter jrcCustomers ContactsForm sections.spec.js --minWorkers=1 --maxWorkers=1
+  run crm_route node --experimental-vm-modules --test tests/router/crm-routing.test.cjs
+  run commercial_helpers node --test scripts/qa/commercial/frontend_helpers_test.mjs
+  run window_frontend node --test scripts/qa/whatsapp24h/frontend_test.mjs
+  run board node test/jrc_operations/project_task_board_test.mjs
+  run projection node test/jrc_operations/project_planning_projection_test.mjs
   run projects node_modules/.bin/vitest run --config vitest.projects.config.ts --minWorkers=1 --maxWorkers=1
   run campaigns node_modules/.bin/vitest run --config vitest.campaigns.config.ts jrcCampaigns/specs
   run nico node_modules/.bin/vitest run --config vitest.campaigns.config.ts jrcCopilot/specs
@@ -47,11 +62,18 @@ case "$1" in
     spec recovery scripts/qa/campaigns/recovery_spec.rb
     pattern='jrc_campaign|campaign.*whatsapp' ;;
   nico)
+    run runtime_build npm --prefix services/nico-runtime run build
+    run runtime_tests npm --prefix services/nico-runtime test
     spec delegation spec/services/jrc_nico/commercial_delegation_spec.rb
-    pattern='jrc_nico|jrc_flow|mochi' ;;
+    pattern='jrc_nico|jrc_flow|mochi|nico_readiness' ;;
   desk) pattern='service_desk' ;;
-  operations) pattern='project|jrc_crm|contact_center|automation|inbox_policy|proposal' ;;
-  channels) pattern='whatsapp|evolution|calling|webhook|sidekiq|storage|email|mailer' ;;
+  operations)
+    run commercial_input ruby scripts/qa/commercial/input_test.rb
+    run eager bundle exec rails runner 'Rails.application.eager_load!; abort unless JrcCampaigns::DispatchStepJob < ApplicationJob'
+    pattern='jrc_operations|jrc_customers|/crm/|customer_relationships|master_api|jrc_approvals|api_controller_spec|super_admin/accounts_controller|project|jrc_crm|contact_center|automation|inbox_policy|proposal' ;;
+  channels)
+    run window_backend ruby scripts/qa/whatsapp24h/services_test.rb
+    pattern='canned_responses|enterprise/models/inbox|whatsapp|evolution|calling|webhook|sidekiq|storage|email|mailer' ;;
   conversations) pattern='conversation|contacts?' ;;
   browser)
     run panel timeout 240 node scripts/qa/gopure/panel.mjs

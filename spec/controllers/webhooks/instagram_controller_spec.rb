@@ -20,22 +20,22 @@ RSpec.describe 'Webhooks::InstagramController', type: :request do
     GlobalConfig.clear_cache
   end
 
-  describe 'GET /webhooks/verify' do
+  describe 'GET /webhooks/instagram' do
     it 'returns 401 when valid params are not present' do
-      get '/webhooks/instagram/verify'
-      expect(response).to have_http_status(:not_found)
+      get '/webhooks/instagram'
+      expect(response).to have_http_status(:unauthorized)
     end
 
     it 'returns 401 when invalid params' do
       with_modified_env IG_VERIFY_TOKEN: '123456' do
-        get '/webhooks/instagram/verify', params: { 'hub.challenge' => '123456', 'hub.mode' => 'subscribe', 'hub.verify_token' => 'invalid' }
-        expect(response).to have_http_status(:not_found)
+        get '/webhooks/instagram', params: { 'hub.challenge' => '123456', 'hub.mode' => 'subscribe', 'hub.verify_token' => 'invalid' }
+        expect(response).to have_http_status(:unauthorized)
       end
     end
 
     it 'returns challenge when valid params' do
       with_modified_env IG_VERIFY_TOKEN: '123456' do
-        get '/webhooks/instagram/verify', params: { 'hub.challenge' => '123456', 'hub.mode' => 'subscribe', 'hub.verify_token' => '123456' }
+        get '/webhooks/instagram', params: { 'hub.challenge' => '123456', 'hub.mode' => 'subscribe', 'hub.verify_token' => '123456' }
         expect(response.body).to include '123456'
       end
     end

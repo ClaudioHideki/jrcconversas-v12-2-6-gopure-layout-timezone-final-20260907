@@ -61,6 +61,10 @@ jobs:
           cache: pnpm
       - name: CI6 Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Install locked runtime dependencies
+        if: matrix.suite == 'nico'
+        working-directory: services/nico-runtime
+        run: npm ci --include=dev
       - name: Install locked browser
         if: matrix.suite == 'browser'
         working-directory: scripts/qa/gopure
@@ -93,3 +97,63 @@ jobs:
             test -f "$result" || continue
             echo "$(basename "$result") $(cat "$result")" >> "$GITHUB_STEP_SUMMARY"
           done
+  candidate:
+    needs: validate
+    if: success() && github.repository == 'ClaudioHideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      IMAGE: gopure:candidate-${{ github.sha }}
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: qa-only
+          POSTGRES_DB: gopure_image_smoke
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        id: image
+        with:
+          context: .
+          file: ./docker/Dockerfile
+          platforms: linux/amd64
+          build-args: NODE_OPTIONS=--max-old-space-size=6144 --openssl-legacy-provider
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          tags: ${{ env.IMAGE }}
+          load: true
+          push: false
+          provenance: false
+      - name: Validate compiled assets, Rails and Sidekiq
+        run: |
+          set -eu
+          docker run --rm --network none --entrypoint sh "$IMAGE" -ec 'test -n "$(find public -name "*.js" -size +100k -print -quit)" && test -n "$(find public -name "*.css" -size +1k -print -quit)"'
+          bash scripts/qa/campaigns/image_smoke.sh "$IMAGE"
+      - name: Seal tested image for local recipient
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker save "$IMAGE" | gzip -1 | openssl cms -encrypt -aes-256-cbc -binary -stream -outform DER -out "$RUNNER_TEMP/image.cms" .github/release/qa-recipient.pem
+          echo "$IMAGE $DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum "$RUNNER_TEMP/image.cms" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-${{ github.sha }}
+          path: ${{ runner.temp }}/image.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
