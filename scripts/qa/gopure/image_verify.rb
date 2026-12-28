@@ -13,6 +13,7 @@ box = account.inboxes.sole
 campaign = account.jrc_campaigns.sole
 raise unless profile.settings.fetch('monitor') && campaign.scheduled? && campaign.sent_count.zero?
 raise unless campaign.scheduled_at.in_time_zone('America/Sao_Paulo').hour == 15 && campaign.estimated_recipients == 3
+
 client = JrcNico::RuntimeClient.new
 
 def client.transport(path, payload, account_id:)
