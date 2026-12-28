@@ -1,8 +1,7 @@
 class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::JrcCampaigns::BaseController
   def show
     profile = JrcCampaigns::HealthProfile.find_by(account: Current.account)
-    scope = JrcCampaigns::Event.where(campaign: Current.account.jrc_campaigns, event_type: %w[monitor_alert schedule_risk])
-    alerts = scope.order(occurred_at: :desc).limit(50).pluck(:campaign_id, :occurred_at, Arel.sql("payload->>'reason'"))
+    alerts = recent_events
     settings = profile&.settings || {}
     alerts = (alerts + Array(settings['notices'])).sort_by { |_, at, _| at.to_time }.reverse.first(100)
     render json: { alerts: alerts, settings: settings.except('notices'), samples: profile&.samples || {},
@@ -23,5 +22,12 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
     profile = JrcCampaigns::HealthProfile.create_or_find_by!(account: Current.account)
     JrcCampaigns::QualityMonitor.new(profile).refresh
     show
+  end
+
+  private
+
+  def recent_events
+    scope = JrcCampaigns::Event.where(campaign: Current.account.jrc_campaigns, event_type: %w[monitor_alert schedule_risk])
+    scope.order(occurred_at: :desc).limit(50).pluck(:campaign_id, :occurred_at, Arel.sql("payload->>'reason'"))
   end
 end

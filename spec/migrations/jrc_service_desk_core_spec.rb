@@ -8,7 +8,7 @@ RSpec.describe 'Service Desk database constraints', type: :model do
   include_context 'JRC Service Desk domain'
 
   def raw_clone(model, record, overrides = {})
-    attrs = record.attributes.except('id')
+    attrs = record.attributes.slice(*model.column_names).except('id')
     attrs['code'] = "constraint-#{SecureRandom.hex(6)}" if attrs.key?('code')
     attrs['idempotency_key'] = SecureRandom.uuid if attrs.key?('idempotency_key')
     attrs.merge!(overrides.stringify_keys)
@@ -90,7 +90,7 @@ RSpec.describe 'Service Desk database constraints', type: :model do
 
   it 'rejects a public note independently of model validation' do
     record = create(:jrc_sd_note, ticket: sd_ticket)
-    expect { raw_clone(JrcServiceDesk::TicketNote, record, visibility: 'public') }.to raise_error(ActiveRecord::StatementInvalid, /jrc_sd_note_internal/)
+    expect { raw_clone(JrcServiceDesk::TicketNote, record, visibility: 'public') }.to raise_error(ActiveRecord::StatementInvalid, /jrc_sd_note_visibility/)
   end
 
   it 'rejects duplicate initial active statuses in a unit' do

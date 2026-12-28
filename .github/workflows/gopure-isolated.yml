@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 9
       matrix:
         suite: [campaigns, nico, desk, operations, channels, conversations, frontend, browser, storage]
     runs-on: ubuntu-24.04
@@ -89,7 +89,7 @@ jobs:
           sudo chown -R qaonly "$GITHUB_WORKSPACE"
           sudo iptables -I OUTPUT -m owner --uid-owner qaonly ! -o lo -j REJECT
           sudo ip6tables -I OUTPUT -m owner --uid-owner qaonly ! -o lo -j REJECT
-          sudo -H -u qaonly env -i HOME=/home/qaonly LANG=C.UTF-8 CI=true NODE_OPTIONS=--max-old-space-size=6144 BUNDLE_PATH="$GITHUB_WORKSPACE/vendor/bundle" PLAYWRIGHT_BROWSERS_PATH="$GITHUB_WORKSPACE/tmp/qa-browsers" PATH="$PATH" RAILS_ENV=test NODE_ENV=test NICO_MODE=fixture POSTGRES_HOST=127.0.0.1 POSTGRES_USERNAME=postgres POSTGRES_PASSWORD=campaign-ci-only POSTGRES_DATABASE=campaign_recovery_gopure_test REDIS_URL=redis://127.0.0.1:6379/12 FRONTEND_URL=https://gopure-campaign.example.test SECRET_KEY_BASE=isolated-campaign-test-key-not-for-production BUNDLE_FROZEN=true DISABLE_BOOTSNAP=1 bash scripts/qa/gopure/check.sh "$SUITE"
+          sudo -H -u qaonly env -i HOME=/home/qaonly LANG=C.UTF-8 CI=true NODE_OPTIONS=--max-old-space-size=6144 BUNDLE_PATH="$GITHUB_WORKSPACE/vendor/bundle" PLAYWRIGHT_BROWSERS_PATH="$GITHUB_WORKSPACE/tmp/qa-browsers" PATH="$PATH" RAILS_ENV=test NODE_ENV=test FLOW_TEST_REDIS_URL=redis://127.0.0.1:6379/13 NICO_MODE=fixture POSTGRES_HOST=127.0.0.1 POSTGRES_USERNAME=postgres POSTGRES_PASSWORD=campaign-ci-only POSTGRES_DATABASE=campaign_recovery_gopure_test REDIS_URL=redis://127.0.0.1:6379/12 FRONTEND_URL=https://gopure-campaign.example.test SECRET_KEY_BASE=isolated-campaign-test-key-not-for-production BUNDLE_FROZEN=true DISABLE_BOOTSNAP=1 bash scripts/qa/gopure/check.sh "$SUITE"
       - name: Synthetic suite exit codes
         if: always()
         run: |
@@ -99,7 +99,7 @@ jobs:
           done
   candidate:
     needs: validate
-    if: success() && github.repository == 'ClaudioHideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907'
+    if: success() && contains(github.event.head_commit.message, '[validar-candidata]') && github.repository == 'ClaudioHideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:

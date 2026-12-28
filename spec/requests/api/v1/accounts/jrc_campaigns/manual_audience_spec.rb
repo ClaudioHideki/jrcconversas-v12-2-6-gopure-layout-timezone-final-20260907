@@ -7,7 +7,7 @@ RSpec.describe 'Campaign manual audience safety', type: :request do
   let(:channel) do
     create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false)
   end
-  let(:inbox) { create(:inbox, account: account, channel: channel) }
+  let(:inbox) { channel.inbox }
   let(:base) { "/api/v1/accounts/#{account.id}/jrc_campaigns/campaigns" }
   let(:size) { 5 }
   let(:register_consents) { true }

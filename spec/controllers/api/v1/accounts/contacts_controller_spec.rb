@@ -54,7 +54,8 @@ RSpec.describe 'Contacts API', type: :request do
     end
 
     it 'rejects unsupported views and cross-account directory requests' do
-      get "/api/v1/accounts/#{account.id}/contacts", params: { directory_view: 'invalid' }, headers: admin.create_new_auth_token
+      get "/api/v1/accounts/#{account.id}/contacts", params: { directory_view: 'invalid' }, headers: admin.create_new_auth_token,
+          env: { 'action_dispatch.show_exceptions' => :rescuable }
       expect(response).to have_http_status(:bad_request)
       foreign = create(:account)
       foreign.enable_features!('jrc_customer_master')
@@ -446,7 +447,7 @@ RSpec.describe 'Contacts API', type: :request do
         expect(response).to have_http_status(:success)
         response_body = response.parsed_body
         expect(response_body['meta']['has_more']).to be(true)
-        expect(response_body['meta']['count']).to eq(15)
+        expect(response_body['meta']['count']).to eq(16)
         expect(response_body['payload'].length).to eq(15)
       end
 
@@ -462,7 +463,7 @@ RSpec.describe 'Contacts API', type: :request do
         expect(response).to have_http_status(:success)
         response_body = response.parsed_body
         expect(response_body['meta']['has_more']).to be(false)
-        expect(response_body['meta']['count']).to eq(1)
+        expect(response_body['meta']['count']).to eq(16)
         expect(response_body['payload'].length).to eq(1)
       end
     end

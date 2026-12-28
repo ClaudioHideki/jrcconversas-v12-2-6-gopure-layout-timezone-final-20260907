@@ -36,6 +36,8 @@ class Webhooks::InstagramController < ActionController::API
   end
 
   def valid_token?(token)
+    return false if token.blank?
+
     # Validates against both IG_VERIFY_TOKEN (Instagram channel via Facebook page) and
     # INSTAGRAM_VERIFY_TOKEN (Instagram channel via direct Instagram login)
     token == GlobalConfigService.load('IG_VERIFY_TOKEN', '') ||

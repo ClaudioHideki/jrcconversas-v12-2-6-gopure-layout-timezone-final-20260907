@@ -99,22 +99,31 @@ class JrcCampaigns::TrafficGate
     raw_mapping = ENV['JRC_CAMPAIGN_PORTFOLIOS'].presence
     return contacts unless raw_mapping
 
-    groups = JSON.parse(raw_mapping).fetch(@campaign.account_id.to_s, {})
-    return contacts unless groups.is_a?(Hash) && groups.any?
-    return contacts unless groups.all? { |id, value| id.match?(/\A\d+\z/) && value.is_a?(String) && value.present? }
-
+    groups = portfolio_mapping(raw_mapping)
     waba = @recipient.inbox.channel.provider_config['business_account_id'].to_s
     group = groups[waba]
     return contacts if group.blank?
 
+    excluding_other_groups(groups, group)
+  rescue JSON::ParserError, TypeError, NoMethodError
+    contacts
+  end
+
+  def portfolio_mapping(raw_mapping)
+    groups = JSON.parse(raw_mapping).fetch(@campaign.account_id.to_s, {})
+    return {} unless groups.is_a?(Hash)
+    return {} unless groups.all? { |id, value| id.match?(/\A\d+\z/) && value.is_a?(String) && value.present? }
+
+    groups
+  end
+
+  def excluding_other_groups(groups, group)
     # Count unmapped or disconnected senders conservatively, never across tenants.
     others = @campaign.account.inboxes.where(channel_type: 'Channel::Whatsapp').includes(:channel).select do |box|
       key = box.channel&.provider_config.to_h['business_account_id'].to_s
       groups[key].present? && groups[key] != group
     end
     contacts.where.not(inbox_id: others.map(&:id)).or(contacts.where(inbox_id: nil))
-  rescue JSON::ParserError, TypeError, NoMethodError
-    contacts
   end
 
   def capacity
@@ -141,7 +150,7 @@ class JrcCampaigns::TrafficGate
     results = scope.where(status: %w[sent delivered read failed unknown]).order(id: :desc).limit(limit).pluck(:status)
     return if results.size < limit
 
-    failures = results.count { |status| status.in?(%w[failed unknown]) }
+    failures = results.tally.values_at('failed', 'unknown').compact.sum
     @batch_limit = [limit - failures, 1].max if @rules['adaptive']
     return unless threshold.positive?
 

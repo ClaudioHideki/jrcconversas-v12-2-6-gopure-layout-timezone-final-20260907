@@ -23,12 +23,17 @@ RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable R
     inbox.channel.update!(message_templates: [{ 'name' => 'approved', 'language' => 'pt_BR', 'status' => 'APPROVED', 'components' => [] }])
   end
 
-  def fixture(size = 1519)
+  def fixture(size = 1_519)
     import_id = SecureRandom.uuid
     list = nil
     (0...size).step(500) do |start|
       rows = Array.new([500, size - start].min) { |i| { 'phone' => "+55119#{80_000_000 + start + i}" } }
-      list = JrcCampaigns::ListImport.new(account, user, 'Synthetic', { id: import_id, offset: start, total: size }).receive(rows)
+      if size <= JrcCampaigns::ListImport::SIZE
+        list = JrcCampaigns::Sanitizer.new(account: account, user: user, name: 'Synthetic', entries: rows.map(&:symbolize_keys)).perform
+        break
+      end
+      batch = { id: import_id, offset: start, total: size }
+      list = JrcCampaigns::ListImport.new(account, user, 'Synthetic', batch).receive(rows)
     end
     campaign = account.jrc_campaigns.create!(name: 'Synthetic', created_by: user, inbox: inbox, audience_type: 'sanitized_list',
                                              audience_config: { sanitized_list_id: list.id },

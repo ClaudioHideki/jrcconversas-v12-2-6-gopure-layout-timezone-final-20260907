@@ -371,6 +371,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         created_at: 13.hours.ago
       )
@@ -383,6 +384,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         created_at: 25.hours.ago
       )
@@ -395,6 +397,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         message_type: :incoming,
         created_at: 6.hours.ago
@@ -404,6 +407,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         message_type: :outgoing,
         created_at: 1.hour.ago
@@ -419,6 +423,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         created_at: 10.days.ago
       )
@@ -428,6 +433,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         created_at: 6.hours.ago
       )
@@ -560,6 +566,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         created_at: 13.hours.ago
       )
@@ -572,6 +579,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         created_at: 25.hours.ago
       )
@@ -584,6 +592,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         message_type: :incoming,
         created_at: 6.hours.ago
@@ -593,6 +602,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         message_type: :outgoing,
         created_at: 1.hour.ago
@@ -608,6 +618,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         created_at: 10.days.ago
       )
@@ -617,6 +628,7 @@ RSpec.describe Conversations::MessageWindowService do
         :message,
         account: conversation.account,
         inbox: whatsapp_inbox,
+        sender: conversation.contact,
         conversation: conversation,
         created_at: 6.hours.ago
       )

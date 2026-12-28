@@ -35,10 +35,8 @@ module JrcCampaigns::DispatchProviders
 
     return if defer_or_skip_promotion(delivery)
 
-    deadline = JrcCampaigns::OfferDeadline.decision(campaign, template_info)
-    return handle_limit(delivery, *deadline) if deadline
-
-    decision = JrcCampaigns::TrafficGate.new(recipient, delivery, template_info).reserve
+    decision = JrcCampaigns::OfferDeadline.decision(campaign, template_info)
+    decision ||= JrcCampaigns::TrafficGate.new(recipient, delivery, template_info).reserve
     return handle_limit(delivery, *decision) if decision
     return if defer_or_skip_promotion(delivery)
 
@@ -47,9 +45,13 @@ module JrcCampaigns::DispatchProviders
 
     deliver_template(channel, template_info)
   rescue ActiveRecord::RecordNotFound => e
-    raise if @provider_attempted || e.model != 'JrcCampaigns::MediaAsset'
+    raise unless missing_media?(e)
 
     raise JrcCampaigns::MediaGuard::Unavailable, 'Arquivo indisponível no armazenamento. Confira a mídia antes de retomar.'
+  end
+
+  def missing_media?(error)
+    !@provider_attempted && error.model == 'JrcCampaigns::MediaAsset'
   end
 
   def deliver_template(channel, template_info)

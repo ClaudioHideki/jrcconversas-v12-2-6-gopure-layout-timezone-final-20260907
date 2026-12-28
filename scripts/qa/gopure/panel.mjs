@@ -164,11 +164,12 @@ try {
   await p.getByText('Relatório da campanha', { exact: true }).first().waitFor();
   await p.screenshot({ path: 'tmp/isolated-qa/report.png' });
 } catch (error) {
+  console.error('Panel Error', error.message);
   await p?.screenshot({ path: 'tmp/isolated-qa/failure.png' });
   throw error;
 } finally {
   child.stdin.end();
   await browser.close();
   server.httpServer.close();
-  if ((await finished) !== 0) throw Error('Rails panel spec failed');
+  if ((await finished) !== 0) process.exitCode = 1;
 }

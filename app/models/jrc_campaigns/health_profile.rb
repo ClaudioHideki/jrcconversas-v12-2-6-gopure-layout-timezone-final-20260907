@@ -54,11 +54,15 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
     missing = settings['official'] && !JrcCampaigns::TrafficGate::TIERS.key?(sample['tier'])
     return settings if !missing && !sample['error'] && sample['number'] == 'GREEN' && issues.empty?
 
-    reason = "Caixa #{key} · Número #{sample['number']} · #{issues.size} modelos em atenção"
+    notice = notice_details(key, sample, issues.size, missing)
+    settings.merge('notices' => [notice, *settings['notices']].first(100))
+  end
+
+  def notice_details(key, sample, count, missing)
+    reason = "Caixa #{key} · Número #{sample['number']} · #{count} modelos em atenção"
     reason += ' · Limite indisponível' if missing
     reason += ' · Consulta incompleta' if sample['error']
-    notice = ['WhatsApp', Time.zone.at(sample.fetch('at')).iso8601, reason]
-    settings.merge('notices' => [notice, *settings['notices']].first(100))
+    ['WhatsApp', Time.zone.at(sample.fetch('at')).iso8601, reason]
   end
 
   def retained(rows)

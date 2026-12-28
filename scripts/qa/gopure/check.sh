@@ -13,8 +13,9 @@ run() {
   grep -E '^[[:space:]]*[0-9]+ examples?, [0-9]+ failures?|^ +Tests +[0-9]|^ +Test Files +[0-9]|^spec/[^ ]+:[0-9]+|^rspec ./spec/|^app/[^ ]+:[0-9]+' "$out/$name.log" | cut -c1-180 | tail -40 || true
   if ((rc)); then
     if [[ -s "$out/$name.json" ]]; then
-      ruby -rjson -e 'JSON.parse(File.read(ARGV.first)).fetch("examples", []).select { |e| e["status"]=="failed" }.first(40).each { |e| puts [e["file_path"],e["line_number"],e.dig("exception","message").to_s.gsub(/\s+/," ")[0,420]].join(":") }' "$out/$name.json"
+      ruby -rjson -e 'JSON.parse(File.read(ARGV.first)).fetch("examples", []).select { |e| e["status"]=="failed" }.first(40).each { |e| puts [e["file_path"],e["line_number"],Array(e.dig("exception","backtrace")).grep(%r{^\./app/}).first,e.dig("exception","message").to_s.gsub(/\s+/," ")[0,420]].join(":") }' "$out/$name.json"
     fi
+    grep -A3 -E 'NameError:|An error occurred while loading' "$out/$name.log" | cut -c1-190 | head -20 || true
     if [[ "$name" == rubocop || "$name" == eslint ]]; then
       grep -E '^== |^[CWFER]:|error ' "$out/$name.log" | cut -c1-165 | head -130 || true
     fi
@@ -64,6 +65,8 @@ case "$1" in
   nico)
     run runtime_build npm --prefix services/nico-runtime run build
     run runtime_tests npm --prefix services/nico-runtime test
+    run migration_db env POSTGRES_DATABASE=jrc_rel_sd_r345_preservation_test bundle exec rails db:create db:schema:load
+    (export POSTGRES_DATABASE=jrc_rel_sd_r345_preservation_test; failure=0; spec r5 spec/migrations/extend_jrc_nico_helpdesk_delivery_spec.rb; exit "$failure") || failure=1
     spec delegation spec/services/jrc_nico/commercial_delegation_spec.rb
     pattern='jrc_nico|jrc_flow|mochi|nico_readiness' ;;
   desk) pattern='service_desk' ;;
@@ -86,7 +89,7 @@ case "$1" in
     exit "$failure" ;;
   *) exit 2 ;;
 esac
-mapfile -t files < <(find spec -type f -name '*_spec.rb' | grep -Ei "$pattern" | grep -v '/jrc_nico/commercial_delegation_spec.rb$' | sort)
+mapfile -t files < <(find spec -type f -name '*_spec.rb' | grep -Ei "$pattern" | grep -Ev '/(jrc_nico/commercial_delegation|migrations/extend_jrc_nico_helpdesk_delivery)_spec.rb$' | sort)
 (( ${#files[@]} > 0 )) || exit 3
 for ((i=0; i<${#files[@]}; i+=35)); do
   spec "$1-$i" "${files[@]:i:35}"

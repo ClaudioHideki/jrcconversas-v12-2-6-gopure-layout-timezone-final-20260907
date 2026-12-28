@@ -159,7 +159,7 @@ RSpec.describe 'JRC conversation effects protocol 2', type: :request do
 
   it 'rolls back the action if its receipt cannot commit' do
     allow(JrcFlowEffectReceipt).to receive(:create!).and_raise(RuntimeError, 'simulated receipt storage failure')
-    post base, params: input, headers: headers, as: :json
+    post base, params: input, headers: headers, as: :json, env: { 'action_dispatch.show_exceptions' => :all }
     expect(response).to have_http_status(:internal_server_error)
     expect(JrcFlowEffectReceipt).to have_received(:create!)
     expect(conversation.messages.where(private: true, content: 'Internal note')).to be_empty

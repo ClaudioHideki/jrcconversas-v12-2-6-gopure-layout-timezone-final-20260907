@@ -21,6 +21,11 @@ RSpec.describe 'Webhooks::InstagramController', type: :request do
   end
 
   describe 'GET /webhooks/instagram' do
+    it 'rejects an empty verification token' do
+      get '/webhooks/instagram', params: { 'hub.verify_token' => '' }
+      expect(response).to have_http_status(:unauthorized)
+    end
+
     it 'returns 401 when valid params are not present' do
       get '/webhooks/instagram'
       expect(response).to have_http_status(:unauthorized)

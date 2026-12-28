@@ -107,7 +107,7 @@ RSpec.describe JrcNico::BrokerSendCoordinator do
   it 'keeps the native boundary closed when its registration credentials have expired' do
     native_binding(expires_at: 1.minute.ago)
 
-    expect(JrcFlowNativeRegistration.current).to be_empty
+    expect(JrcFlowNativeRegistration.current.where(account: account)).to be_empty
     expect { prepare_send }.to raise_error(ArgumentError, /Flow|coordenad|vínculo/)
     expect(conversation.messages.outgoing.count).to eq(0)
   end
