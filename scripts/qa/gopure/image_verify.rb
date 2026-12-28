@@ -55,6 +55,8 @@ ActiveRecord::Base.transaction do
 
   raise ActiveRecord::Rollback
 end
-raise unless account.jrc_campaigns.sole.sent_count.zero?
+# Rollback removes the trial from PostgreSQL, but not from the in-memory association.
+persisted = account.reload.jrc_campaigns.sole
+raise unless persisted.id == campaign.id && persisted.scheduled? && persisted.sent_count.zero?
 
 puts 'QA verification complete'
