@@ -12,6 +12,9 @@ run() {
   printf '%s\n' "$rc" >"$out/$name.rc"
   echo "$name exit=$rc"
   grep -E '^[[:space:]]*[0-9]+ examples?, [0-9]+ failures?|^ +Tests +[0-9]|^ +Test Files +[0-9]|^spec/[^ ]+:[0-9]+|^rspec ./spec/|^app/[^ ]+:[0-9]+' "$out/$name.log" | cut -c1-180 | tail -40 || true
+  if [[ -s "$out/$name.json" ]]; then
+    ruby -rjson -e 'JSON.parse(File.read(ARGV.first)).fetch("examples", []).each { |e| puts "QA_PENDING " + e.slice("id","file_path","line_number","full_description","pending_message").to_json if e["status"]=="pending" }' "$out/$name.json"
+  fi
   if [[ "$name" == panel ]]; then
     grep -E '^(get|patch|put|post) /api/|^Panel Error|^ +Failure/Error:' "$out/$name.log" | tail -20 | cut -c1-150 || true
   fi
