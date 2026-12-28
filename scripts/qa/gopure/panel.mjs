@@ -16,7 +16,7 @@ const opts = {
     postcss: {
       plugins: [
         tailwind({
-          theme: { extend: { colors: { 'n-weak': '#ddd' } } },
+          theme: { extend: { colors: { 'n-weak': '#ddd', 'n-blue-9':'#0366bd', 'n-teal-9':'#047857' } } },
           content: [
             './app/javascript/dashboard/routes/dashboard/jrcCampaigns/**/*.vue',
           ],
@@ -84,6 +84,9 @@ try {
   await click('Central de Saúde do WhatsApp');
   await p.getByLabel(/Monitorar a qualidade/).check();
   await p.getByLabel(/Contatos únicos em 24h por portfólio/).first().fill('2000');
+  for (const [name, value] of [['Máximo do piloto', '5'], ['Mensagens por lote','20'], ['Intervalo entre lotes','5'], ['Redução do lote','50']]) {
+    await p.getByLabel(new RegExp(name)).first().fill(value);
+  }
   await click('Salvar proteções para toda a conta');
   await p.getByText('Configuração salva.').waitFor();
   await p.screenshot({ path: 'tmp/isolated-qa/saude.png' });
@@ -96,6 +99,13 @@ try {
   }
   await click('Alertas recentes por campanha');
   await p.screenshot({path:'tmp/isolated-qa/alertas.png'});
+  await p.getByText('Monitoramento ativo · Vermelho pausa o envio', {exact:true}).waitFor();
+  await p.locator('fieldset').filter({hasText:'Monitoramento ativo'}).screenshot({path:'tmp/isolated-qa/protecoes.png'});
+  await p.reload();
+  await click('Central de Saúde do WhatsApp');
+  await click('Alertas recentes por campanha');
+  await p.getByText(/Número RED/).first().waitFor();
+  await p.screenshot({path:'tmp/isolated-qa/historico.png',fullPage:true});
   await click('Central de Saúde do WhatsApp');
   await click('Nova campanha');
   await p.locator('input:visible').first().fill('Oferta QA');
@@ -178,8 +188,10 @@ try {
       .locator('..')
       .locator('input[type=checkbox]')
       .check();
+    await p.getByText(/Aprovação da Meta: APPROVED/).first().waitFor();
     await click('Histórico e simulação de descanso');
     await p.getByText('Histórico e simulação de descanso', {exact:true}).locator('..').locator('select').selectOption('72');
+    await p.getByText(/em descanso simulado/).first().scrollIntoViewIfNeeded();
     await p.screenshot({path:'tmp/isolated-qa/simulacao.png'});
     await p.getByRole('heading',{name:'Destinatários aprovados'}).scrollIntoViewIfNeeded();
     await p.screenshot({path:'tmp/isolated-qa/revisao-'+(changed?'novo':'editado')+'.png'});

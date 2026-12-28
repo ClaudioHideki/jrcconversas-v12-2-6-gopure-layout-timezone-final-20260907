@@ -4,7 +4,7 @@ RSpec.describe JrcCampaigns::Campaign, type: :request do
   def mock_health(template)
     headers = { 'Content-Type' => 'application/json' }
     root = "#{Whatsapp::CloudApiEndpoint.base_url}/#{Whatsapp::GraphApiVersion.current}"
-    stub_request(:get, "#{root}/8801").with(query: { fields: 'quality_rating,status' }).to_return(
+    stub_request(:get, "#{root}/80801").with(query: { fields: 'quality_rating,status' }).to_return(
       *%w[RED YELLOW GREEN].map { |color| { body: { quality_rating: color, status: 'CONNECTED' }.to_json, headers: headers } }
     )
     field = 'whatsapp_business_manager_messaging_limit'
@@ -19,11 +19,12 @@ RSpec.describe JrcCampaigns::Campaign, type: :request do
     account.enable_features!('jrc_campaigns')
     user = create(:user, account: account, role: :administrator)
     inbox = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false).inbox
+    inbox.update!(name: 'WhatsApp QA 0801')
     body = { 'type' => 'BODY', 'text' => 'Convite de teste' }
     template = { 'name' => 'approved', 'language' => 'pt_BR', 'status' => 'APPROVED', 'components' => [body] }
     mock_health(template)
     inbox.channel.update!(message_templates: [template], provider_config: {
-                            'api_key' => 'synthetic', 'phone_number_id' => '8801', 'business_account_id' => '6601'
+                            'api_key' => 'synthetic', 'phone_number_id' => '80801', 'business_account_id' => '6601'
                           })
 
     stub_request(:get, %r{graph.facebook.com/.*/message_templates})

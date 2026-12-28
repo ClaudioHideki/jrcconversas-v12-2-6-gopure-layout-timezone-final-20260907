@@ -146,6 +146,23 @@ RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable R
     expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).twice
   end
 
+  it 'pauses the next queued job when half of the initial adaptive batch fails' do
+    profile = monitoring
+    profile.configure!(profile.settings.merge('adaptive' => true, 'initial' => 2, 'failure_percent' => 50))
+    observe(profile, 'GREEN', 'GREEN')
+    campaign = fixture(5)
+    rows = JrcCampaigns::LaunchService.new(campaign).perform.recipients.order(:id).to_a
+    step = campaign.steps.first
+    allow(JrcCampaigns::TemplateRoute).to receive(:deliver).and_return(*rows.map { |row| "batch-#{row.id}" })
+    rows.first(2).each { |row| JrcCampaigns::DispatchStepJob.perform_now(row.id, step.id) }
+    rows.first.deliveries.first.update!(status: 'failed', failed_at: Time.current)
+    travel 6.minutes
+    JrcCampaigns::DispatchStepJob.perform_now(rows.third.id, step.id)
+    expect(campaign.reload).to be_paused
+    expect(campaign.last_error).to include('Pausa preventiva')
+    expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).twice
+  end
+
   def schedule_synthetic(at)
     campaign = fixture(2)
     campaign.update!(trigger_type: 'scheduled', scheduled_at: at)

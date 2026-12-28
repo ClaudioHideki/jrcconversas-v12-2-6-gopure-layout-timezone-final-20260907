@@ -79,6 +79,27 @@ RSpec.describe JrcCampaigns::QualityPolicy do
     expect(described_class.new(profile, inbox, info).reason).to include('vermelho')
   end
 
+  it 'runs the scheduled worker at the configured cadence and supports a forced refresh' do
+    account.enable_features!('jrc_campaigns')
+    profile.configure!('monitor' => true, 'refresh_minutes' => 15)
+    observe('GREEN', 'GREEN')
+    root = "https://graph.facebook.com/#{Whatsapp::GraphApiVersion.current}"
+    headers = { 'Content-Type' => 'application/json' }
+    phone = stub_request(:get, "#{root}/123").with(query: { fields: 'quality_rating,status' })
+    phone.to_return(body: { quality_rating: 'RED', status: 'CONNECTED' }.to_json, headers: headers)
+    stub_request(:get, %r{graph.facebook.com/.*/456/message_templates}).to_return(body: { data: [] }.to_json, headers: headers)
+    stub_request(:get, %r{graph.facebook.com/.*/456\?}).to_return(body: '{}', headers: headers)
+    travel 10.minutes
+    JrcCampaigns::QualityJob.perform_now
+    expect(phone).not_to have_been_requested
+    travel 5.minutes
+    JrcCampaigns::QualityJob.perform_now
+    expect(profile.reload.readings(inbox, info).first).to eq('RED')
+    JrcCampaigns::QualityJob.perform_now(profile.id)
+    expect(phone).to have_been_requested.twice
+    expect(profile.reload.settings.fetch('notices').size).to eq(1)
+  end
+
   it 'clears a green rating when the template query fails with an expired token' do
     root = "https://graph.facebook.com/#{Whatsapp::GraphApiVersion.current}"
     headers = { 'Content-Type' => 'application/json' }
