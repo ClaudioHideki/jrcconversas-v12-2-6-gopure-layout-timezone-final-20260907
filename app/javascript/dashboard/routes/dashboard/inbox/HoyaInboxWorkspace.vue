@@ -41,6 +41,7 @@ const props = defineProps({
   channels: { type: Array, default: () => [] },
   assignees: { type: Array, default: () => [] },
   assigneeFilter: { type: String, default: 'me' },
+  statusFilter: { type: String, default: 'open' },
   channelFilter: { type: String, default: 'all' },
   currentCallId: { type: Number, default: null },
   currentConversationId: { type: Number, default: null },
@@ -57,6 +58,7 @@ const emit = defineEmits([
   'selectConversation',
   'channelChange',
   'assigneeChange',
+  'statusChange',
   'loadMore',
   'refresh',
   'retryConversations',
@@ -105,7 +107,7 @@ const conversation = computed(
 const nativeConversationReady = computed(() =>
   Boolean(
     props.currentConversationId &&
-      selectedChat.value?.id === props.currentConversationId
+    selectedChat.value?.id === props.currentConversationId
   )
 );
 const call = computed(() => callDetails.value?.call);
@@ -180,6 +182,12 @@ const channelKey = computed(() =>
     : getInboxChannelKey(props.inboxFor(conversation.value || {}))
 );
 const isWhatsApp = computed(() => channelKey.value === 'whatsapp');
+const selectedChannelLabel = computed(() => {
+  if (isWhatsApp.value && conversation.value) {
+    return props.inboxFor(conversation.value)?.name || channel.value?.label;
+  }
+  return channel.value?.label;
+});
 const requiresWhatsAppClosing = computed(() => {
   if (!props.context) return false;
   const inbox = props.inboxFor(conversation.value || {});
@@ -674,7 +682,10 @@ onBeforeUnmount(() => {
             <h1 class="m-0 text-xs font-semibold leading-5 text-n-slate-12">
               {{
                 t('JRC_CONTACT_CENTER.INBOX_360.LABEL_COUNT', {
-                  label: labels.ACTIVE_INTERACTIONS,
+                  label:
+                    statusFilter === 'pending'
+                      ? t('JRC_CONTACT_CENTER.INBOX_360.WAITING_INTERACTIONS')
+                      : labels.ACTIVE_INTERACTIONS,
                   count:
                     conversations.length +
                     (['all', 'voice'].includes(channelFilter)
@@ -691,6 +702,28 @@ onBeforeUnmount(() => {
               @click="listOpen = false"
             >
               <span class="i-lucide-x size-4" />
+            </button>
+          </div>
+          <div class="mt-2 flex gap-1 rounded-lg bg-n-alpha-2 p-1">
+            <button
+              v-for="status in ['open', 'pending']"
+              :key="status"
+              :data-status="status"
+              type="button"
+              class="min-h-7 flex-1 rounded-md px-1 text-[11px] font-semibold"
+              :class="
+                statusFilter === status
+                  ? 'bg-n-solid-1 text-n-brand shadow-sm'
+                  : 'text-n-slate-11 hover:bg-n-alpha-2'
+              "
+              :aria-pressed="statusFilter === status"
+              @click="statusFilter !== status && emit('statusChange', status)"
+            >
+              {{
+                status === 'open'
+                  ? t('JRC_CONTACT_CENTER.INBOX_360.OPEN_TAB')
+                  : t('JRC_CONTACT_CENTER.INBOX_360.PENDING_TAB')
+              }}
             </button>
           </div>
           <div class="mt-2 flex gap-1.5">
@@ -799,9 +832,10 @@ onBeforeUnmount(() => {
           </span>
           <span
             v-else-if="hasSelection"
-            class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-[10px]"
+            :title="selectedChannelLabel"
+            class="max-w-[45%] shrink-0 truncate rounded-full bg-white/15 px-2 py-1 text-[11px]"
           >
-            {{ channel?.label }}
+            {{ selectedChannelLabel }}
           </span>
           <button
             v-if="

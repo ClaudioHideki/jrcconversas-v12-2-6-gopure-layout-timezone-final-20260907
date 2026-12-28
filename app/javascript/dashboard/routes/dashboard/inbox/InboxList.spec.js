@@ -57,6 +57,63 @@ const mountInbox = () =>
   });
 
 describe('omnichannel inbox', () => {
+  it('separates WhatsApp inboxes, including empty ones, without double counting', async () => {
+    store.state.inboxes[0].name = 'Loja A';
+    store.state.inboxes.push(
+      { id: 21, name: 'Loja B', channel_type: INBOX_TYPES.WHATSAPP },
+      {
+        id: 22,
+        name: 'Externa',
+        account_id: 2,
+        channel_type: INBOX_TYPES.WHATSAPP,
+      }
+    );
+    store.state.conversationPayload = [{ id: 301, inbox_id: 11 }];
+    const wrapper = mountInbox();
+    await flushPromises();
+    const section = id => wrapper.get(`[data-channel="whatsapp-${id}"]`);
+    expect(section(11).get('[data-testid="conversation"]').text()).toBe('301');
+    expect(section(21).find('[data-testid="conversation"]').exists()).toBe(
+      false
+    );
+    expect(wrapper.find('[data-channel="whatsapp-22"]').exists()).toBe(false);
+    expect(wrapper.find('[data-channel="whatsapp"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid="conversation"]')).toHaveLength(1);
+    await section(11).get('button').trigger('click');
+    expect(section(21).get('button').attributes('aria-expanded')).toBe('true');
+  });
+
+  it('loads pending on the chosen inbox from page one and preserves the allowed assignee', async () => {
+    store.state.inboxes.push({
+      id: 21,
+      name: 'Loja B',
+      channel_type: INBOX_TYPES.WHATSAPP,
+    });
+    store.state.conversationPayload = [
+      { id: 301, inbox_id: 11 },
+      { id: 302, inbox_id: 21 },
+    ];
+    mocks.route.query = { channel: 'whatsapp-21', assignee: 'all' };
+    const wrapper = mountInbox();
+    await flushPromises();
+    await wrapper.get('[data-status="pending"]').trigger('click');
+    await flushPromises();
+    expect(store.state.filters).toMatchObject({
+      status: 'pending',
+      page: 1,
+      assigneeType: 'me',
+      inboxId: 21,
+    });
+    expect(wrapper.get('[data-testid="conversation"]').text()).toBe('302');
+    expect(wrapper.findAll('[data-testid="conversation"]')).toHaveLength(1);
+    expect(wrapper.find('[data-channel="voice"]').exists()).toBe(false);
+    mocks.route.query = { channel: 'whatsapp', status: 'unknown' };
+    await flushPromises();
+    expect(store.state.filters.status).toBe('open');
+    expect(store.state.filters.inboxId).toBeUndefined();
+    expect(wrapper.findAll('[data-testid="conversation"]')).toHaveLength(2);
+  });
+
   it('uses the HOYA workspace without enabling Call Center or requesting voice data', async () => {
     store.state.feature = false;
     const wrapper = mountInbox();
@@ -137,7 +194,7 @@ describe('omnichannel inbox', () => {
           state.conversations = [];
         },
         updateChatListFilters: ({ state }, filters) => {
-          state.filters = filters;
+          state.filters = { ...state.filters, ...filters };
         },
         fetchAllConversations: ({ state }) => {
           state.conversationError = false;

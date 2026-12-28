@@ -1403,6 +1403,9 @@
     },
     "INBOX_360": {
       "ACTIVE_INTERACTIONS": "Atendimentos em andamento",
+      "WAITING_INTERACTIONS": "Atendimentos aguardando",
+      "OPEN_TAB": "Em andamento",
+      "PENDING_TAB": "Aguardando",
       "OPERATIONAL_BAR": "Ações do atendimento",
       "CUSTOMER": "Cliente",
       "VIEW_360": "Ver 360°",

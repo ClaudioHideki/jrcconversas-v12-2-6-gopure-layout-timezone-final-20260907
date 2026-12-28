@@ -29,12 +29,23 @@ const social = [
   CHANNEL_TYPES.INSTAGRAM,
   CHANNEL_TYPES.TIKTOK,
 ];
+const separateWhatsApp = computed(() =>
+  props.channels.some(channel => channel.inboxId)
+);
+const priority = channel => {
+  if (channel.inboxId) return 1;
+  const index = ['voice', 'whatsapp', 'email', 'social'].indexOf(channel.key);
+  return index === -1 ? 9 : index;
+};
 const groups = computed(() =>
   props.channels
     .filter(
       channel =>
         channel.key !== 'all' &&
-        (props.channelFilter === 'all' || props.channelFilter === channel.key)
+        !(channel.key === 'whatsapp' && separateWhatsApp.value) &&
+        (props.channelFilter === 'all' ||
+          props.channelFilter === channel.key ||
+          (props.channelFilter === 'whatsapp' && channel.inboxId))
     )
     .map(channel => ({
       ...channel,
@@ -42,19 +53,16 @@ const groups = computed(() =>
         channel.key === 'voice'
           ? props.calls
           : props.conversations.filter(conversation => {
+              if (channel.inboxId) {
+                return channel.inboxId === Number(conversation.inbox_id);
+              }
               const key = getInboxChannelKey(props.inboxFor(conversation));
               return channel.key === 'social'
                 ? social.includes(key)
                 : key === channel.key;
             }),
     }))
-    .sort((a, b) => {
-      const order = ['voice', 'whatsapp', 'email', 'social'];
-      return (
-        (order.indexOf(a.key) < 0 ? 9 : order.indexOf(a.key)) -
-        (order.indexOf(b.key) < 0 ? 9 : order.indexOf(b.key))
-      );
-    })
+    .sort((a, b) => priority(a) - priority(b))
 );
 const toggle = key => {
   collapsed.value = collapsed.value.includes(key)
@@ -77,7 +85,7 @@ const toggle = key => {
       @click="toggle(group.key)"
     >
       <span class="size-4 shrink-0" :class="[group.icon, group.iconClass]" />
-      <span class="min-w-0 flex-1 truncate">
+      <span class="min-w-0 flex-1 break-words" :title="group.label">
         {{
           t('JRC_CONTACT_CENTER.INBOX_360.LABEL_COUNT', {
             label: group.label,

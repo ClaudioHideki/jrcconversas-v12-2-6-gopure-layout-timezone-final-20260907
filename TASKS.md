@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — JRC Conversas GoPure
 
+## 28/12 · Atendimento por caixa
+
+- [x] Exibir uma seção por caixa de WhatsApp quando há várias e identificar a caixa na conversa.
+- [x] Consultar pendentes por caixa, respeitando os filtros de atribuição e de conta. Testar o retorno à lista completa.
+
+
 ## Em progresso (WIP)
 
 

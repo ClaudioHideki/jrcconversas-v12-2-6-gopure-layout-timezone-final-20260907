@@ -91,9 +91,20 @@ const assigneeFilterOptions = computed(() =>
 const resolveAssigneeFilter = value =>
   resolveAssigneeFilterValue(value, canManageAssignments.value);
 
+const statusFilter = computed(() =>
+  route.query.status === wootConstants.STATUS_TYPE.PENDING
+    ? wootConstants.STATUS_TYPE.PENDING
+    : wootConstants.STATUS_TYPE.OPEN
+);
+const pending = computed(
+  () => statusFilter.value === wootConstants.STATUS_TYPE.PENDING
+);
+
 const conversationFilters = computed(() => ({
   assigneeType: assigneeFilter.value,
-  status: wootConstants.STATUS_TYPE.OPEN,
+  status: statusFilter.value,
+  // The shared store merges filters. Clear a previous inbox on "all".
+  inboxId: selectedInboxId.value,
   sortBy: wootConstants.SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC,
   page: page.value,
 }));
@@ -104,9 +115,39 @@ const socialChannelKeys = [
   CHANNEL_TYPES.TIKTOK,
 ];
 
+const accountInboxes = computed(() =>
+  (inboxes.value || []).filter(inbox => {
+    const owner = inbox.account_id ?? inbox.accountId;
+    return owner == null || Number(owner) === accountId.value;
+  })
+);
+
 const configuredChannelKeys = computed(() => [
-  ...new Set((inboxes.value || []).map(getInboxChannelKey)),
+  ...new Set(accountInboxes.value.map(getInboxChannelKey)),
 ]);
+
+const whatsappOptions = computed(() => {
+  const boxes = accountInboxes.value.filter(
+    box =>
+      getInboxChannelKey(box) === CHANNEL_TYPES.WHATSAPP &&
+      Number.isSafeInteger(Number(box.id)) &&
+      Number(box.id) > 0
+  );
+  if (boxes.length < 2) return [];
+  const presentation = INBOX_CHANNEL_PRESENTATION[CHANNEL_TYPES.WHATSAPP];
+  return boxes.map(box => ({
+    ...presentation,
+    key: `whatsapp-${box.id}`,
+    inboxId: Number(box.id),
+    label: box.name?.trim() || `${presentation.label} #${box.id}`,
+  }));
+});
+
+const selectedInboxId = computed(
+  () =>
+    whatsappOptions.value.find(option => option.key === channelFilter.value)
+      ?.inboxId
+);
 
 const hasSocialChannels = computed(() =>
   configuredChannelKeys.value.some(key => socialChannelKeys.includes(key))
@@ -123,7 +164,7 @@ const channelFilterOptions = computed(() => [
     icon: 'i-lucide-inbox',
     iconClass: 'text-n-blue-10',
   },
-  ...(hasContactCenter.value
+  ...(hasContactCenter.value && !pending.value
     ? [
         {
           key: 'voice',
@@ -147,16 +188,22 @@ const channelFilterOptions = computed(() => [
     key,
     ...(INBOX_CHANNEL_PRESENTATION[key] || INBOX_CHANNEL_PRESENTATION.api),
   })),
+  ...whatsappOptions.value,
 ]);
 
 const conversations = computed(() => {
   const items = allOpenConversations.value({
     assigneeType: assigneeFilter.value,
-    status: wootConstants.STATUS_TYPE.OPEN,
+    status: statusFilter.value,
   });
 
   if (channelFilter.value === 'all') return items;
   if (channelFilter.value === 'voice') return [];
+  if (selectedInboxId.value) {
+    return items.filter(
+      item => Number(item.inbox_id) === selectedInboxId.value
+    );
+  }
 
   return items.filter(conversation => {
     const inbox = inboxById.value(conversation.inbox_id);
@@ -202,7 +249,7 @@ const fetchVoiceCalls = async () => {
   voiceGeneration += 1;
   const version = voiceGeneration;
   voiceError.value = false;
-  if (!hasContactCenter.value) {
+  if (!hasContactCenter.value || pending.value) {
     voiceCalls.value = [];
     contactCenterContext.value = null;
     voiceLoading.value = false;
@@ -247,6 +294,14 @@ const setChannelFilter = async key => {
     assignee: assigneeFilter.value,
   });
 };
+
+const setStatusFilter = key =>
+  replaceInboxRoute({
+    ...route.query,
+    status: key === wootConstants.STATUS_TYPE.PENDING ? key : undefined,
+    channel: channelFilter.value === 'voice' ? undefined : route.query.channel,
+    assignee: assigneeFilter.value,
+  });
 
 const setAssigneeFilter = async key => {
   const resolved = resolveAssigneeFilter(key);
@@ -308,6 +363,9 @@ watch(
   [
     accountId,
     () => route.query.assignee,
+    statusFilter,
+    () =>
+      /^whatsapp-\d+$/.test(route.query.channel) ? route.query.channel : null,
     canManageAssignments,
     hasContactCenter,
   ],
@@ -358,6 +416,7 @@ onBeforeUnmount(() => {
     :channels="channelFilterOptions"
     :assignees="assigneeFilterOptions"
     :assignee-filter="assigneeFilter"
+    :status-filter="statusFilter"
     :channel-filter="channelFilter"
     :current-call-id="currentCallId"
     :current-conversation-id="currentConversationId"
@@ -372,6 +431,7 @@ onBeforeUnmount(() => {
     @select-conversation="openConversation"
     @channel-change="setChannelFilter"
     @assignee-change="setAssigneeFilter"
+    @status-change="setStatusFilter"
     @load-more="loadMore"
     @refresh="fetchVoiceCalls"
     @retry-conversations="fetchConversations({ reset: true })"
