@@ -139,7 +139,9 @@ try {
     await click('Próximo');
     await click('Salvar e revisar');
     if (changed) {
-      await click('Confirmar novo público e revisar');
+      await p.getByText(/^Revisei as mensagens/).waitFor();
+      await p.getByText('+5511999998880', {exact:true}).waitFor({state:'detached'});
+      await p.getByText('+5511999998881', {exact:true}).waitFor();
     }
     await p
       .getByText(/^Revisei as mensagens/)

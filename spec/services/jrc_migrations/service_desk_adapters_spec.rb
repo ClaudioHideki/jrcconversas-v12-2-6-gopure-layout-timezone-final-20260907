@@ -1,7 +1,8 @@
 require 'rails_helper'
 
-# Integration coverage groups several adapters under the Migration Center feature.
-RSpec.describe JrcMigrations::Adapters::ServiceDeskTicket do # rubocop:disable RSpec/SpecFilePathFormat
+require_relative '../../support/gopure_historical_import'
+RSpec.describe GoPureHistoricalImport do
+  let(:source) { described_class.new(account, admin) }
   let(:account) { create(:account) }
   let(:admin) { create(:user, account: account, role: :administrator) }
   let(:unit) { create(:jrc_sd_unit, operator_company: create(:jrc_sd_operator_company, account: account)) }
@@ -18,15 +19,13 @@ RSpec.describe JrcMigrations::Adapters::ServiceDeskTicket do # rubocop:disable R
   end
 
   def preview(domain, row)
-    batch = JrcMigrations::Stage.new(account: account, user: admin).call(source: 'fixture', domain: domain, rows: [row], mapping: {})
-    JrcMigrations::Preview.new(batch: batch, user: admin).call
-    batch
+    source.preview(domain, row)
   end
 
   def import(domain, row)
     batch = preview(domain, row)
     expect(batch.items.first.decision).to eq('create')
-    JrcMigrations::Execute.new(batch: batch, user: admin).call
+    source.apply(batch)
     expect(batch.items.reload.first.status).to eq('applied')
     batch.items.first.target_id
   end
@@ -35,7 +34,7 @@ RSpec.describe JrcMigrations::Adapters::ServiceDeskTicket do # rubocop:disable R
     batch = preview('service_desk_tickets', ticket_row)
     expect(batch.items.first.decision).to eq('create')
     expect(Rails.configuration.dispatcher).not_to receive(:dispatch)
-    expect { JrcMigrations::Execute.new(batch: batch, user: admin).call }.not_to have_enqueued_job
+    expect { source.apply(batch) }.not_to have_enqueued_job
     ticket = JrcServiceDesk::Ticket.find(batch.items.reload.first.target_id)
     expect(ticket).to have_attributes(status_id: closed_status.id, requester_id: requester.id, created_by_membership_id: membership.id,
                                       opened_at: Time.iso8601(ticket_row['opened_at']), created_at: Time.iso8601(dates['created_at']))

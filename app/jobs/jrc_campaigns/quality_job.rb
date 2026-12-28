@@ -7,7 +7,8 @@ class JrcCampaigns::QualityJob < ApplicationJob
     profiles.find_each do |profile|
       next unless profile.account.feature_enabled?('jrc_campaigns')
 
-      JrcCampaigns::QualityMonitor.new(profile).refresh
+      monitor = JrcCampaigns::QualityMonitor.new(profile)
+      profile_id ? monitor.refresh : monitor.refresh(periodic: true)
     rescue StandardError => e
       Rails.logger.warn("Campaign quality profile=#{profile.id} error=#{e.class}")
     end

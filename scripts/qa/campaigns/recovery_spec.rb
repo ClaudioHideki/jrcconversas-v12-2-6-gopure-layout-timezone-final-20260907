@@ -49,6 +49,61 @@ RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable R
     campaign
   end
 
+  def monitoring
+    channel = inbox.channel
+    config = channel.provider_config.merge('phone_number_id' => '80801', 'business_account_id' => '10101')
+    channel.update_columns(provider_config: config)
+    profile = JrcCampaigns::HealthProfile.create!(account: account)
+    profile.configure!('monitor' => true, 'official' => true, 'pilot' => 2, 'batch' => 4,
+                       'interval' => 5, 'reduction' => 50, 'portfolio' => 2000)
+    profile
+  end
+
+  def observe(profile, number, color, status = 'APPROVED')
+    profile.record!(inbox, {
+                      'at' => Time.current.to_f, 'phone_id' => '80801', 'waba' => '10101', 'tier' => 'TIER_2K',
+                      'number' => number, 'status' => 'CONNECTED', 'templates' => { 'approved/pt_BR' => color },
+                      'details' => { 'approved/pt_BR' => { 'status' => status, 'category' => 'MARKETING' } }
+                    })
+  end
+
+  it 'stops already queued marketing jobs on a red number and requires fresh readings to resume' do
+    campaign = fixture(1487)
+    execution = JrcCampaigns::LaunchService.new(campaign).perform
+    rows = execution.recipients.order(:id).limit(3).to_a
+    step = campaign.steps.first
+    profile = monitoring
+    allow(JrcCampaigns::TemplateRoute).to receive(:deliver).and_return("synthetic-#{list_id}")
+    observe(profile, 'GREEN', 'GREEN')
+    JrcCampaigns::DispatchStepJob.perform_now(rows.first.id, step.id)
+    expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).once
+    observe(profile, 'RED', 'GREEN')
+    rows.drop(1).each { |row| JrcCampaigns::DispatchStepJob.perform_now(row.id, step.id) }
+    expect(campaign.reload).to be_paused
+    expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).once
+    expect { JrcCampaigns::QualityPolicy.check!(campaign) }.to raise_error(JrcCampaigns::ScheduleGuard::Closed)
+    observe(profile, 'GREEN', 'GREEN')
+    campaign.resume!
+    expect(campaign.reload).not_to be_paused
+  end
+
+  it 'limits an approved unclassified pilot and rechecks a paused template after queueing' do
+    campaign = fixture(5)
+    rows = JrcCampaigns::LaunchService.new(campaign).perform.recipients.order(:id).to_a
+    profile = monitoring
+    observe(profile, 'GREEN', 'UNKNOWN')
+    allow(JrcCampaigns::TemplateRoute).to receive(:deliver).and_return(*rows.map { |row| "synthetic-#{row.id}" })
+    rows.first(3).each { |row| JrcCampaigns::DispatchStepJob.perform_now(row.id, campaign.steps.first.id) }
+    expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).twice
+    expect(campaign.reload).to be_paused
+    observe(profile, 'GREEN', 'RED', 'PAUSED')
+    expect { JrcCampaigns::QualityPolicy.check!(campaign) }.to raise_error(JrcCampaigns::ScheduleGuard::Closed)
+  end
+
+  it 'imports ten thousand synthetic recipients across batches without sending' do
+    expect(synthetic_list(10_000).entries.count).to eq(10_000)
+  end
+
   def concurrent(count, &)
     Array.new(count) { Thread.new { ActiveRecord::Base.connection_pool.with_connection(&) } }.map(&:value)
   end

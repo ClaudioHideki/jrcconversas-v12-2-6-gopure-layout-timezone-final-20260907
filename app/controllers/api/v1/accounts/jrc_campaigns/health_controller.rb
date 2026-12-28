@@ -3,7 +3,7 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
     profile = JrcCampaigns::HealthProfile.find_by(account: Current.account)
     alerts = recent_events
     settings = profile&.settings || {}
-    alerts = (alerts + Array(settings['notices'])).sort_by { |_, at, _| at.to_time }.reverse.first(100)
+    alerts = (alerts + Array(settings['notices'])).sort_by { |_, at, _| at.to_time }.last(100).reverse
     render json: { alerts: alerts, settings: settings.except('notices'), samples: profile&.samples || {},
                    inboxes: Current.account.inboxes.where(channel_type: 'Channel::Whatsapp').pluck(:id, :name).to_h,
                    blocked: Current.account.jrc_campaign_blacklists.count }
@@ -11,7 +11,8 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
 
   def update
     profile = JrcCampaigns::HealthProfile.create_or_find_by!(account: Current.account)
-    values = params.require(:settings).permit(:monitor, :adaptive, :official, :progressive, *JrcCampaigns::HealthProfile::LIMITS.keys, pause: [], overrides: {})
+    fields = %i[refresh_minutes monitor adaptive official progressive] + JrcCampaigns::HealthProfile::LIMITS.keys
+    values = params.require(:settings).permit(*fields, pause: [], overrides: {})
     profile.configure!(values.to_h)
     show
   rescue ArgumentError, TypeError

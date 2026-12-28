@@ -6,11 +6,11 @@ import api from 'dashboard/api/jrcCampaigns';
 defineProps({ campaigns: { type: Array, default: () => [] } });
 defineEmits(['action']);
 const now = ref(Date.now());
-const timer = setInterval(() => {
-  now.value = Date.now();
-}, 15000);
-onUnmounted(() => clearInterval(timer));
+const expanded = ref(false);
+const unavailable = ref(false);
+
 const expired = sample =>
+  unavailable.value ||
   sample.error ||
   now.value / 1000 - sample.at > 1800 ||
   sample.at > now.value / 1000 + 60;
@@ -52,9 +52,17 @@ const date = at =>
 const run = async action => {
   if (busy.value) return;
   busy.value = true;
-  note.value = '';
+  if (action !== 'poll') note.value = '';
   try {
-    const response = await api.health(action, rules.value);
+    const response = await api.health(
+      action === 'poll' ? 'show' : action,
+      rules.value
+    );
+    unavailable.value = false;
+    if (action === 'poll') {
+      data.value = response.data;
+      return;
+    }
     data.value = response.data;
     rules.value = {
       overrides: {},
@@ -68,6 +76,8 @@ const run = async action => {
       batch: 0,
       interval: 0,
       monitor: false,
+      refresh_minutes: 15,
+      pilot: 0,
       progressive: false,
       pause: [],
       ...response.data.settings,
@@ -75,6 +85,7 @@ const run = async action => {
     selected.value = {};
     if (action === 'save') note.value = 'Configuração salva.';
   } catch (e) {
+    if (action !== 'save') unavailable.value = true;
     note.value =
       e.response?.data?.errors?.[0] ||
       'Não foi possível consultar ou salvar a configuração.';
@@ -82,12 +93,20 @@ const run = async action => {
     busy.value = false;
   }
 };
+const timer = setInterval(() => {
+  now.value = Date.now();
+  if (expanded.value && data.value && !busy.value) run('poll');
+}, 15000);
+onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
   <details
     class="mb-4 rounded-xl border border-n-weak p-4"
-    @toggle="$event.target.open && !data && run('show')"
+    @toggle="
+      expanded = $event.target.open;
+      if (expanded) run(data ? 'poll' : 'show');
+    "
   >
     <summary class="cursor-pointer font-semibold">
       {{ labelFor('TITLE') }}
@@ -144,6 +163,20 @@ const run = async action => {
         class="rounded-lg border border-n-weak p-3"
       >
         <strong>{{ data.inboxes[id] || 'Caixa removida' }}</strong>
+        <div
+          class="flex gap-1 overflow-x-auto"
+          :aria-label="labelFor('NUMBER_HISTORY')"
+        >
+          <button
+            v-for="(point, i) in history"
+            :key="point.at"
+            type="button"
+            :title="date(point.at) + ' · ' + color(point, point.number, i)"
+            @click="selected[id] = i"
+          >
+            {{ color(point, point.number, i).split(' ')[0] }}
+          </button>
+        </div>
         <select v-model="selected[id]" :aria-label="labelFor('history')">
           <option :value="undefined">{{ labelFor('LATEST') }}</option>
           <option v-for="(sample, i) in history" :key="i" :value="i">
@@ -208,6 +241,34 @@ const run = async action => {
             @change="!rules.monitor && (rules.official = false)"
           />
           {{ labelFor('MONITOR') }}
+        </label>
+        <label>
+          {{ labelFor('QUERY') }}
+          <select v-model="rules.refresh_minutes" :disabled="!rules.monitor">
+            <option
+              v-for="minutes in [5, 10, 15, 20, 30]"
+              :key="minutes"
+              :value="minutes"
+            >
+              {{ minutes }} {{ labelFor('MINUTES') }}
+            </option>
+          </select>
+        </label>
+        <p>
+          {{
+            data.settings.monitor
+              ? 'Monitoramento ativo · Vermelho pausa o envio'
+              : 'Monitoramento desativado'
+          }}
+        </p>
+        <label>
+          {{ labelFor('PILOT') }}
+          <input
+            v-model.number="rules.pilot"
+            type="number"
+            min="0"
+            max="10000"
+          />
         </label>
         <label>
           <input

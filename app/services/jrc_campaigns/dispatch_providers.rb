@@ -39,7 +39,7 @@ module JrcCampaigns::DispatchProviders
     return handle_limit(delivery, *decision) if decision
     return if defer_or_skip_promotion(delivery)
 
-    deadline = JrcCampaigns::OfferDeadline.decision(campaign, template_info)
+    deadline = last_check(template_info)
     return handle_limit(delivery, *deadline) if deadline
 
     deliver_template(channel, template_info)

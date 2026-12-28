@@ -34,6 +34,7 @@ RSpec.describe JrcCampaigns::Campaign, type: :request do
       end
       puts "@@#{[response.status, response.parsed_body].to_json}"
     end
+    expect(campaign.reload.estimated_recipients).to eq(3)
     expect(binding.reload).to be_active
     expect(binding.attributes.values_at('account_id', 'inbox_id', 'agent_bot_id')).to eq([account.id, inbox.id, bot.id])
     expect(campaign.reload.status).to eq('scheduled')

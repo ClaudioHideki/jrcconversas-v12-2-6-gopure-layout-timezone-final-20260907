@@ -146,6 +146,6 @@ jrc_campaigns_recovery_job:
   queue: scheduled_jobs
 
 jrc_campaigns_quality_job:
-  cron: '*/15 * * * *'
+  cron: '*/5 * * * *'
   class: 'JrcCampaigns::QualityJob'
   queue: scheduled_jobs

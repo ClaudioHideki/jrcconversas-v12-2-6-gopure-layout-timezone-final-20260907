@@ -9,6 +9,17 @@ module JrcCampaigns::TrafficActions
     JrcCampaigns::OfferDeadline.decision(campaign, info) || JrcCampaigns::TrafficGate.new(recipient, delivery, info).reserve
   end
 
+  def last_check(info)
+    deadline = JrcCampaigns::OfferDeadline.decision(campaign, info)
+    return deadline if deadline
+
+    profile = JrcCampaigns::HealthProfile.find_by(account_id: campaign.account_id)
+    return unless profile
+
+    reason = JrcCampaigns::QualityPolicy.new(profile, inbox, info).reason
+    [:pause, reason] if reason
+  end
+
   def handle_limit(delivery, action, value)
     @deferred_for_campaign_state = true
     case action

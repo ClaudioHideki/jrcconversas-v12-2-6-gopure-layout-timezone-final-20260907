@@ -27,11 +27,23 @@ class JrcCampaigns::TrafficGate
   private
 
   def capacity_control?
-    @rules['official'] || @rules.values_at('portfolio', 'batch', 'spacing', 'rest_hours', *WINDOWS.keys).any? { |value| value.to_i.positive? }
+    @rules['official'] || @rules.values_at('portfolio', 'pilot', 'batch', 'spacing', 'rest_hours', *WINDOWS.keys).any? { |value| value.to_i.positive? }
   end
 
   def evaluate
-    protection || frequency || rest || portfolio || spacing || batch
+    protection || individual || portfolio || spacing || pilot || batch
+  end
+
+  def individual
+    frequency || rest
+  end
+
+  def pilot
+    cap = @rules['pilot'].to_i
+    return unless cap.positive? && @policy.pilot?
+
+    scope = recent.where(inbox_id: @recipient.inbox_id, step: @delivery.step)
+    [:pause, 'Lote piloto concluído. Confira a qualidade do modelo antes de retomar.'] if scope.limit(cap).count >= cap
   end
 
   def protection
@@ -72,7 +84,7 @@ class JrcCampaigns::TrafficGate
 
   def frequency
     hours = @rules['rest_hours'].to_i
-    if hours.positive? && recent(hours / 24.0).where(recipient: contacts.where(phone_number: forms)).exists?
+    if hours.positive? && recent(hours / 24.0).exists?(recipient: contacts.where(phone_number: forms))
       return [:skip, "Intervalo mínimo de #{hours}h entre ofertas."]
     end
 
@@ -202,9 +214,13 @@ class JrcCampaigns::TrafficGate
     [limit, initial + (delivered * @rules['growth'].to_i / 100)].min
   end
 
+  def batch_interval
+    (adjusted(@rules.fetch('interval').minutes.to_i, :up) + @rules['observe'].to_i).seconds
+  end
+
   def batch_delay(limit)
-    interval = adjusted(@rules.fetch('interval').minutes.to_i, :up).seconds + @rules['observe'].to_i.seconds
-    times = recent.where(recipient: @campaign.recipients).pluck(:sent_at, Arel.sql("metadata->>'reserved_at'"))
+    interval = batch_interval
+    times = recent(interval.to_f / 86_400).where(recipient: @campaign.recipients).pluck(:sent_at, Arel.sql("metadata->>'reserved_at'"))
     times = times.map { |sent, reserved| sent || Time.zone.at(reserved.to_i) }.select { |at| at > @now - interval }.sort
     [:wait, times[-limit] + interval + 1.second] if times.size >= limit
   end

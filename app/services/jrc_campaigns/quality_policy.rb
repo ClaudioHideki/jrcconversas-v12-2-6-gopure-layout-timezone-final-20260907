@@ -1,7 +1,9 @@
 class JrcCampaigns::QualityPolicy
   def self.check!(campaign)
+    return unless campaign.whatsapp?
+
     profile = JrcCampaigns::HealthProfile.find_by(account_id: campaign.account_id)
-    return unless profile && campaign.whatsapp?
+    return unless profile
 
     campaign.sending_inbox_links.each do |link|
       inbox = link.inbox
@@ -12,7 +14,7 @@ class JrcCampaigns::QualityPolicy
   end
 
   def self.check_steps!(profile, campaign, inbox)
-    campaign.steps.where(kind: 'template').each do |step|
+    campaign.steps.where(kind: 'template').find_each do |step|
       config = step.attributes.merge(step.inbox_overrides.to_h[inbox.id.to_s].to_h)
       reason = new(profile, inbox, name: config['template_name'], lang_code: config['template_language']).reason
       raise JrcCampaigns::ScheduleGuard::Closed, reason if reason
@@ -26,6 +28,10 @@ class JrcCampaigns::QualityPolicy
     @sample = profile.samples.dig(inbox.id.to_s, 0)
     @colors = profile.readings(inbox, info)
     @rules = profile.rules_for(inbox)
+  end
+
+  def pilot?
+    @rules['monitor'] && @profile.fresh?(@sample, @inbox) && @colors.last == 'UNKNOWN' && @sample.dig('details', @key, 'status') == 'APPROVED'
   end
 
   def caution?

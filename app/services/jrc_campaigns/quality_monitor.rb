@@ -6,14 +6,16 @@ class JrcCampaigns::QualityMonitor
     @account = profile.account
   end
 
-  def refresh
+  def refresh(periodic: false)
     @alert = false
     @account.inboxes.where(channel_type: 'Channel::Whatsapp').find_each do |inbox|
       next unless inbox.channel.provider == 'whatsapp_cloud'
 
+      next if periodic && recent?(inbox)
+
       @config = inbox.channel.provider_config
       sample = snapshot
-      sample['activity'] = JrcCampaigns::QualityActivity.new(inbox).summary
+      sample['activity'] = activity(inbox)
       previous = @profile.record!(inbox, sample)
       notify_change(sample, previous)
     end
@@ -32,8 +34,22 @@ class JrcCampaigns::QualityMonitor
 
   private
 
+  def recent?(inbox)
+    sample = @profile.samples.dig(inbox.id.to_s, 0)
+    return false unless @profile.fresh?(sample, inbox)
+
+    sample['at'] > (@profile.settings.fetch('refresh_minutes', 15).minutes.ago + 30.seconds).to_f
+  end
+
+  def activity(inbox)
+    JrcCampaigns::QualityActivity.new(inbox).summary
+  rescue StandardError => e
+    Rails.logger.warn("WhatsApp activity inbox=#{inbox.id} error=#{e.class}")
+    nil
+  end
+
   def snapshot
-    result = { 'at' => Time.current.to_i, 'phone_id' => @config['phone_number_id'], 'templates' => {}, 'details' => {}, 'number' => 'UNKNOWN' }
+    result = { 'at' => Time.current.to_f, 'phone_id' => @config['phone_number_id'], 'templates' => {}, 'details' => {}, 'number' => 'UNKNOWN' }
     phone = read(result['phone_id'], '', fields: 'quality_rating,status')
     result['number'] = color(phone['quality_rating'])
     result['status'] = phone['status'].presence || 'UNKNOWN'

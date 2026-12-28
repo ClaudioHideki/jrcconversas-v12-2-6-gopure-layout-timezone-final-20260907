@@ -1,7 +1,7 @@
 class JrcCampaigns::HealthProfile < ApplicationRecord
   self.table_name = 'jrc_campaign_health_profiles'
   belongs_to :account
-  LIMITS = { 'portfolio' => 1_000_000, 'batch' => 10_000, 'interval' => 1440, 'frequency' => 50,
+  LIMITS = { 'pilot' => 10_000, 'portfolio' => 1_000_000, 'batch' => 10_000, 'interval' => 1440, 'frequency' => 50,
              'spacing' => 3600, 'rest_hours' => 720, 'initial' => 10_000, 'reduction' => 99,
              'observe' => 3600, 'growth' => 100, 'weekly' => 350, 'monthly' => 1500, 'failure_percent' => 100 }.freeze
   COLORS = %w[GREEN YELLOW RED UNKNOWN].freeze
@@ -33,18 +33,22 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
     overrides = values.fetch('overrides', {})
     raise ArgumentError unless overrides.is_a?(Hash)
 
-    overrides.transform_values do |override|
+    rules = overrides.transform_values do |override|
       raise ArgumentError unless override.is_a?(Hash) && (override.keys - LIMITS.keys).empty?
 
       limits_for(values.merge(override)).slice(*override.keys)
-    end.tap do |rules|
-      ids = account.inboxes.where(channel_type: 'Channel::Whatsapp').ids.map(&:to_s)
-      raise ArgumentError if (rules.keys - ids).any?
     end
+    ids = account.inboxes.where(channel_type: 'Channel::Whatsapp').ids.map(&:to_s)
+    raise ArgumentError if (rules.keys - ids).any?
+
+    rules
   end
 
   def configure!(values)
-    limits = limits_for(values)
+    minutes = Integer(values.fetch('refresh_minutes', 15))
+    raise ArgumentError unless [5, 10, 15, 20, 30].include?(minutes)
+
+    limits = limits_for(values).merge('refresh_minutes' => minutes)
     colors = Array(values['pause'])
     raise ArgumentError if (colors - (COLORS - ['GREEN'])).any?
 
@@ -104,7 +108,7 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
   def retained(rows)
     cutoff = 90.days.ago.to_i
     valid = rows.take_while { |row| row['at'] >= cutoff }
-    valid.first(96) + valid.drop(96).uniq { |row| row['at'] / 86_400 }
+    valid.first(96) + valid.drop(96).uniq { |row| [row['at'].to_i / 86_400, row['number'], row['templates'], row['details'], row['status']] }
   end
 
   def tier(inbox)
@@ -118,7 +122,7 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
   def fresh?(sample, inbox)
     return false unless sample && !sample['error'] && sample['phone_id'].present?
     return false unless sample['phone_id'] == inbox.channel.provider_config['phone_number_id']
-    return false unless sample['at'] && sample['at'].to_i.between?(30.minutes.ago.to_i, Time.current.to_i)
+    return false unless sample['at']&.to_i&.between?(30.minutes.ago.to_i, Time.current.to_i)
 
     sample['waba'].present? && sample['waba'] == inbox.channel.provider_config['business_account_id']
   end
