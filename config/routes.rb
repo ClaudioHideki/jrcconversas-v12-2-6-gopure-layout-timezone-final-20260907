@@ -609,6 +609,7 @@ Rails.application.routes.draw do
             resources :campaigns do
               collection do
                 post :audience_preview
+                post :diagnostic
                 get :analytics
                 post :test_message
                 post :validate_message

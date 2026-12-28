@@ -6,6 +6,21 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
   ].freeze
 
   def change
+    configure_business_units
+    configure_user_business_units
+    configure_operational_units
+    configure_order_items
+    configure_contract_items
+    configure_contract_terms
+    configure_invoices
+    configure_payments
+    configure_commission_programs
+    configure_sales_goal_fields
+  end
+
+  private
+
+  def configure_business_units
     create_table :jrc_crm_business_units do |t|
       t.references :account, null: false, foreign_key: true
       t.string :name, null: false
@@ -16,7 +31,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.timestamps
     end
     add_index :jrc_crm_business_units, %i[account_id code], unique: true, name: 'idx_jrc_crm_bu_account_code'
+  end
 
+  def configure_user_business_units
     create_table :jrc_crm_user_business_units do |t|
       t.references :account, null: false, foreign_key: true
       t.references :business_unit, null: false, foreign_key: { to_table: :jrc_crm_business_units }
@@ -26,7 +43,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.timestamps
     end
     add_index :jrc_crm_user_business_units, %i[business_unit_id user_id], unique: true, name: 'idx_jrc_crm_user_bu_unique'
+  end
 
+  def configure_operational_units
     OPERATIONAL_TABLES.each do |table|
       next unless table_exists?(table)
       next if !reverting? && column_exists?(table, :business_unit_id)
@@ -36,8 +55,12 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
 
     # Direct sales are valid when the business unit allows them.
     change_column_null :jrc_crm_sales_orders, :deal_id, true if table_exists?(:jrc_crm_sales_orders)
-    add_column :jrc_crm_sales_orders, :source_type, :string, null: false, default: 'proposal' unless column_exists?(:jrc_crm_sales_orders, :source_type)
+    unless column_exists?(:jrc_crm_sales_orders, :source_type)
+      add_column :jrc_crm_sales_orders, :source_type, :string, null: false, default: 'proposal'
+    end
+  end
 
+  def configure_order_items
     create_table :jrc_crm_order_items do |t|
       t.references :sales_order, null: false, foreign_key: { to_table: :jrc_crm_sales_orders }
       t.references :product, foreign_key: { to_table: :jrc_crm_products }
@@ -50,7 +73,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.jsonb :snapshot, null: false, default: {}
       t.timestamps
     end
+  end
 
+  def configure_contract_items
     create_table :jrc_crm_contract_items do |t|
       t.references :contract, null: false, foreign_key: { to_table: :jrc_crm_contracts }
       t.references :product, foreign_key: { to_table: :jrc_crm_products }
@@ -64,7 +89,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.jsonb :snapshot, null: false, default: {}
       t.timestamps
     end
+  end
 
+  def configure_contract_terms
     change_table :jrc_crm_contracts, bulk: true do |t|
       t.string :contract_type unless column_exists?(:jrc_crm_contracts, :contract_type)
       t.string :payment_condition unless column_exists?(:jrc_crm_contracts, :payment_condition)
@@ -73,7 +100,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.integer :renewal_notice_days, null: false, default: 30 unless column_exists?(:jrc_crm_contracts, :renewal_notice_days)
       t.integer :renewal_term_months unless column_exists?(:jrc_crm_contracts, :renewal_term_months)
     end
+  end
 
+  def configure_invoices
     create_table :jrc_crm_invoices do |t|
       t.references :account, null: false, foreign_key: true
       t.references :business_unit, foreign_key: { to_table: :jrc_crm_business_units }
@@ -95,7 +124,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.timestamps
     end
     add_index :jrc_crm_invoices, %i[account_id invoice_number], unique: true, name: 'idx_jrc_crm_invoice_number'
+  end
 
+  def configure_payments
     create_table :jrc_crm_payments do |t|
       t.references :account, null: false, foreign_key: true
       t.references :business_unit, foreign_key: { to_table: :jrc_crm_business_units }
@@ -112,7 +143,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.timestamps
     end
     add_index :jrc_crm_payments, %i[account_id external_id], unique: true, where: 'external_id IS NOT NULL', name: 'idx_jrc_crm_payment_external'
+  end
 
+  def configure_commission_programs
     create_table :jrc_crm_commission_programs do |t|
       t.references :account, null: false, foreign_key: true
       t.references :business_unit, foreign_key: { to_table: :jrc_crm_business_units }
@@ -127,7 +160,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
     if reverting? || !column_exists?(:jrc_crm_sales_commissions, :commission_program_id)
       add_reference :jrc_crm_sales_commissions, :commission_program, foreign_key: { to_table: :jrc_crm_commission_programs }, index: true
     end
+  end
 
+  def configure_sales_goal_fields
     change_table :jrc_crm_sales_goals, bulk: true do |t|
       t.string :scope_kind, null: false, default: 'user' unless column_exists?(:jrc_crm_sales_goals, :scope_kind)
       t.references :product, foreign_key: { to_table: :jrc_crm_products } unless column_exists?(:jrc_crm_sales_goals, :product_id)

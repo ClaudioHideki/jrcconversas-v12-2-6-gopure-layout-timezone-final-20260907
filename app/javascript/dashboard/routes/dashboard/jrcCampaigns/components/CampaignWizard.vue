@@ -1,4 +1,5 @@
 <script setup>
+import CampaignDiagnostic from './CampaignDiagnostic.vue';
 import { testStatus } from '../testStatus';
 import { zonedTimeToUtc, formatInTimeZone } from 'date-fns-tz';
 import MetaTestHistory from './MetaTestHistory.vue';
@@ -1017,6 +1018,14 @@ const buildPayload = () => {
     steps_attributes: stepAttributes,
   };
 };
+const diagnosticPayload = computed(() => {
+  if (!sourceValid.value || !selectedInboxIds.value.length) return null;
+  try {
+    return { campaign: buildPayload() };
+  } catch {
+    return null;
+  }
+});
 const refreshAudiencePreview = async () => {
   if (!sourceValid.value) return;
   audienceRequest += 1;
@@ -3689,6 +3698,10 @@ watch(
           </section>
 
           <aside class="min-w-0">
+            <CampaignDiagnostic
+              v-if="form.delivery_channel === 'whatsapp'"
+              :payload="diagnosticPayload"
+            />
             <div class="space-y-4 lg:sticky lg:top-0">
               <article
                 class="rounded-xl border border-n-teal-6 bg-gradient-to-b from-n-teal-2 to-n-background p-4 shadow-sm"

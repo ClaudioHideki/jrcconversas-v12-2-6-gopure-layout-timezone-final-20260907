@@ -121,8 +121,13 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
 
   def fresh?(sample, inbox)
     return false unless sample && !sample['error'] && sample['phone_id'].present?
+    return false unless sample.fetch('at', 0).to_i.between?(30.minutes.ago.to_i, Time.current.to_i)
+
+    matches_channel?(sample, inbox)
+  end
+
+  def matches_channel?(sample, inbox)
     return false unless sample['phone_id'] == inbox.channel.provider_config['phone_number_id']
-    return false unless sample['at']&.to_i&.between?(30.minutes.ago.to_i, Time.current.to_i)
 
     sample['waba'].present? && sample['waba'] == inbox.channel.provider_config['business_account_id']
   end
@@ -130,6 +135,8 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
   def readings(inbox, info)
     sample = samples.dig(inbox.id.to_s, 0)
     return ['UNKNOWN'] unless fresh?(sample, inbox)
+
+    return [sample['number']] if info[:name].blank?
 
     [sample['number'], sample['templates'].fetch([info[:name], info[:lang_code]].join('/'), 'UNKNOWN')]
   end

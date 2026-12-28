@@ -89,6 +89,10 @@ module JrcCampaigns::DispatchProviders
     )
     return if defer_or_skip_promotion(delivery)
 
+    decision = check_traffic(delivery, {})
+    return handle_limit(delivery, *decision) if decision
+    return if defer_or_skip_promotion(delivery)
+
     @provider_attempted = true
     external_id = channel.send_message(recipient.phone_number, proxy)
     reject_meta_response!(proxy) if external_id.blank?

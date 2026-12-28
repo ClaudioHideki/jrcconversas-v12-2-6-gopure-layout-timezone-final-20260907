@@ -67,18 +67,22 @@ try {
     if (m.type() === 'error') console.log(m.text().slice(0, 150));
   });
   p.on('pageerror', e => console.log(e.message));
-  await p.exposeFunction('qa', async args => {
+  let queue = Promise.resolve();
+  await p.exposeFunction('qa', args => {
+    queue = queue.then(async () => {
     const resp = new Promise(r => (cb = r));
     child.stdin.write(JSON.stringify(args) + '\n');
     const data = JSON.parse(await resp);
     console.log(args[0], args[1], data[0], data[1]?.errors);
     return data;
+    });
+    return queue;
   });
   await p.goto(server.resolvedUrls.local[0] + 'app/accounts/2/jrc-campanhas');
   await p.waitForTimeout(1000);
   const click = async text => p.getByText(text, { exact: true }).last().click();
   await click('Central de Saúde do WhatsApp');
-  await p.locator('fieldset input[type=number]').nth(3).fill('2000');
+  await p.getByLabel(/Contatos únicos em 24h por portfólio/).first().fill('2000');
   await click('Salvar proteções para toda a conta');
   await p.getByText('Configuração salva.').waitFor();
   await p.screenshot({ path: 'tmp/isolated-qa/saude.png' });
@@ -137,6 +141,9 @@ try {
       .first()
       .selectOption('approved::pt_BR');
     await click('Próximo');
+    await p.getByText(/Público original:/).first().waitFor();
+    await p.getByText(/Diagnóstico preventivo da campanha/).first().scrollIntoViewIfNeeded();
+    await p.screenshot({path:'tmp/isolated-qa/diagnostico-'+(changed?'novo':'editado')+'.png',fullPage:true});
     await click('Salvar e revisar');
     if (changed) {
       await p.getByText(/^Revisei as mensagens/).waitFor();

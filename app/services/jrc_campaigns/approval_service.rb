@@ -36,6 +36,7 @@ class JrcCampaigns::ApprovalService
         reject!('A revisão está desatualizada. Revise novamente antes de aprovar.')
       end
 
+      campaign.verify_protections!
       verify_current_audience!
       check_sequence_time!
 

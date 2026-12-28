@@ -121,6 +121,10 @@ class JrcCampaignsAPI extends ApiClient {
     return axios.post(`${this.url}/${id}/duplicate`);
   }
 
+  diagnostic(payload) {
+    return axios.post(this.url + '/diagnostic', payload);
+  }
+
   audiencePreview(payload, options = {}) {
     return axios.post(`${this.url}/audience_preview`, {
       campaign: payload,

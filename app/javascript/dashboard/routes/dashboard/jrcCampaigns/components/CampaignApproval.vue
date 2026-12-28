@@ -1,4 +1,5 @@
 <script setup>
+import CampaignDiagnostic from './CampaignDiagnostic.vue';
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import JrcCampaignsAPI from 'dashboard/api/jrcCampaigns';
@@ -275,6 +276,10 @@ const approve = async () => {
           </button>
         </section>
         <template v-else-if="review">
+          <CampaignDiagnostic
+            v-if="review.insights"
+            :payload="{ campaign_id: props.campaign.id }"
+          />
           <AudienceInsights v-if="review.insights" :report="review.insights" />
           <div class="mb-5 rounded-xl border border-n-teal-6 bg-n-teal-2 p-4">
             <p class="font-semibold">

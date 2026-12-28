@@ -134,7 +134,7 @@ class JrcCampaigns::Campaign < ApplicationRecord
     raise ActiveRecord::RecordInvalid, self if steps.empty?
     raise ActiveRecord::RecordInvalid, self if sending_inbox_links.empty?
 
-    verify_media!
+    verify_protections!
     validate_launch_time! if trigger_type == 'scheduled'
     if trigger_type == 'scheduled' && scheduled_at.future?
       update!(status: 'scheduled', last_error: nil)
@@ -168,20 +168,26 @@ class JrcCampaigns::Campaign < ApplicationRecord
   def resume!
     with_lock do
       ensure_status!('paused')
-      JrcCampaigns::QualityPolicy.check!(self)
+      verify_protections!
       if paused_schedule?
         validate_launch_time!
         ensure_approved!
-        verify_media!
         update!(status: 'scheduled', paused_at: nil)
         request_launch_job!
         next
       end
-      verify_media!
       events.create!(event_type: 'traffic_resumed', occurred_at: Time.current) if last_error.to_s.start_with?('Pausa preventiva:')
       update!(status: 'running', paused_at: nil, last_error: nil)
     end
     JrcCampaigns::ResumeService.new(self).perform if running?
+  end
+
+  def verify_protections!
+    JrcCampaigns::QualityPolicy.check!(self)
+    verify_media!
+  rescue JrcCampaigns::ScheduleGuard::Closed => e
+    errors.add(:base, e.message)
+    raise ActiveRecord::RecordInvalid, self
   end
 
   def verify_media!

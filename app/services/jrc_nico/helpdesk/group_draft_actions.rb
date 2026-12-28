@@ -3,7 +3,7 @@
 # Only commands stamped by the existing HelpDesk Approval/ExecutionGuard may create these drafts.
 class JrcNico::Helpdesk::GroupDraftActions
   TOOLS = { 'prepare_incident_campaign' => ['campaign', JrcNico::Helpdesk::GroupNativeCampaign],
-    'prepare_closed_case_knowledge' => ['knowledge', JrcNico::Helpdesk::GroupNativeKnowledge] }.freeze
+            'prepare_closed_case_knowledge' => ['knowledge', JrcNico::Helpdesk::GroupNativeKnowledge] }.freeze
 
   def initialize(access, command)
     @command = command
@@ -51,11 +51,15 @@ class JrcNico::Helpdesk::GroupDraftActions
       existing = @context.account.jrc_campaigns.where("metadata -> 'nico_helpdesk' ->> 'event_id' = ?", @event.id.to_s).exists?
       raise ArgumentError, 'Incident event already has a native campaign draft' if existing
 
-      list = JrcCampaigns::Sanitizer.new(account: @context.account, user: @context.member.user,
-        name: @command.arguments.fetch('name'), entries: @native.cohort.entries, include_channel_statuses: false).perform
-      row = @context.account.jrc_campaigns.create!(name: @command.arguments.fetch('name'), created_by: @context.member.user,
+      list = JrcCampaigns::Sanitizer.new(
+        account: @context.account, user: @context.member.user,
+        name: @command.arguments.fetch('name'), entries: @native.cohort.entries, include_channel_statuses: false
+      ).perform
+      row = @context.account.jrc_campaigns.create!(
+        name: @command.arguments.fetch('name'), created_by: @context.member.user,
         status: 'draft', trigger_type: 'manual', audience_type: 'sanitized_list', inbox_id: nil,
-        audience_config: { 'sanitized_list_id' => list.id }, metadata: { 'nico_helpdesk' => draft_origin })
+        audience_config: { 'sanitized_list_id' => list.id }, metadata: { 'nico_helpdesk' => draft_origin }
+      )
       row.campaign_inboxes.create!(inbox: @native.inbox, enabled: false)
       result(row, 'jrc_campaigns_index')
     end
@@ -65,9 +69,11 @@ class JrcNico::Helpdesk::GroupDraftActions
     @native.ticket.with_lock do
       refresh_sources!
 
-      row = JrcNico::KnowledgeDocument.create!(account: @context.account, author: @context.member.user,
+      row = JrcNico::KnowledgeDocument.create!(
+        account: @context.account, author: @context.member.user,
         title: @command.arguments.fetch('title'), body: @command.arguments.fetch('body'), customer_visible: false,
-        approved_at: nil, approved_by: nil)
+        approved_at: nil, approved_by: nil
+      )
       result(row, 'jrc_nico_helpdesk')
     end
   end
@@ -78,14 +84,19 @@ class JrcNico::Helpdesk::GroupDraftActions
     actual = list.entries.order(:id).map { |entry| [entry.name, entry.phone_number, entry.email, entry.normalized_email, entry.metadata] }
     expected = @native.cohort.entries.map { |entry| [entry.fetch('name'), entry.fetch('phone'), nil, nil, entry.except('name', 'phone')] }
     link = row.campaign_inboxes.find_by!(inbox_id: @native.inbox.id)
-    valid = row.status == 'draft' && row.trigger_type == 'manual' && row.audience_type == 'sanitized_list' && row.inbox_id.nil? &&
-      valid_origin?(row) && row.name == @command.arguments.fetch('name') &&
-      row.delivery_channel == 'whatsapp' && row.created_by_id == @context.member.user_id &&
-      list.created_by_id == @context.member.user_id && actual == expected &&
-      !link.enabled? && row.campaign_inboxes.count == 1 && row.approved_at.nil? && row.approved_by_id.nil?
-    raise Pundit::NotAuthorizedError unless valid
+    raise Pundit::NotAuthorizedError unless list.created_by_id == @context.member.user_id && actual == expected
+    raise Pundit::NotAuthorizedError unless valid_draft?(row) && valid_origin?(row) && valid_link?(row, link)
 
     row
+  end
+
+  def valid_draft?(row)
+    row.status == 'draft' && row.trigger_type == 'manual' && row.audience_type == 'sanitized_list' &&
+      row.name == @command.arguments.fetch('name') && row.delivery_channel == 'whatsapp' && row.created_by_id == @context.member.user_id
+  end
+
+  def valid_link?(row, link)
+    row.inbox_id.nil? && !link.enabled? && row.campaign_inboxes.count == 1 && row.approved_at.nil? && row.approved_by_id.nil?
   end
 
   def valid_origin?(row)
@@ -100,7 +111,8 @@ class JrcNico::Helpdesk::GroupDraftActions
 
   def knowledge_result
     row = JrcNico::KnowledgeDocument.where(account: @context.account).find(@command.result.fetch('id'))
-    valid = row.author_id == @context.member.user_id && row.title == @command.arguments.fetch('title') &&
+    valid =
+      row.author_id == @context.member.user_id && row.title == @command.arguments.fetch('title') &&
       row.body == @command.arguments.fetch('body') && !row.customer_visible? && row.approved_at.nil? && row.approved_by_id.nil?
     raise Pundit::NotAuthorizedError unless valid
 
@@ -109,7 +121,7 @@ class JrcNico::Helpdesk::GroupDraftActions
 
   def draft_origin
     @native.source.merge('command_id' => @command.id, 'request_id' => @command.request_id, 'approval_id' => @approval.id,
-      'source_digest' => @command.arguments.fetch('source_digest'))
+                         'source_digest' => @command.arguments.fetch('source_digest'))
   end
 
   def refresh_sources!
@@ -123,8 +135,9 @@ class JrcNico::Helpdesk::GroupDraftActions
     value = draft_origin.merge('record_digest' => JrcNico::Helpdesk::Definition.digest(row.attributes.except('updated_at').as_json))
     if row.is_a?(JrcCampaigns::Campaign)
       list = @context.account.jrc_campaign_sanitized_lists.find(row.audience_config.fetch('sanitized_list_id'))
-      value['list_digest'] = JrcNico::Helpdesk::Definition.digest(list.entries.order(:id)
-        .map { |entry| entry.attributes.slice('id', 'name', 'phone_number', 'normalized_phone', 'email', 'normalized_email', 'status', 'reason', 'metadata') })
+      fields = %w[id name phone_number normalized_phone email normalized_email status reason metadata]
+      rows = list.entries.order(:id).map { |entry| entry.attributes.slice(*fields) }
+      value['list_digest'] = JrcNico::Helpdesk::Definition.digest(rows)
     end
     value
   end

@@ -27,7 +27,8 @@ class JrcCampaigns::TrafficGate
   private
 
   def capacity_control?
-    @rules['official'] || @rules.values_at('portfolio', 'pilot', 'batch', 'spacing', 'rest_hours', *WINDOWS.keys).any? { |value| value.to_i.positive? }
+    keys = %w[portfolio pilot batch spacing rest_hours] + WINDOWS.keys
+    @rules['official'] || @rules.values_at(*keys).any? { |value| value.to_i.positive? }
   end
 
   def evaluate

@@ -6,10 +6,10 @@ class JrcCampaigns::AudienceInsights
     @account = campaign.account
   end
 
-  def call
+  def call(phones = nil)
     return unless @campaign.whatsapp?
 
-    phones = @campaign.review_snapshot.fetch('recipients').pluck('destination')
+    phones ||= @campaign.review_snapshot.fetch('recipients').pluck('destination')
     forms = phones.flat_map { |phone| JrcCampaigns::Response.phone_forms(phone) }.uniq
     history = attempts(forms)
     load_exclusions

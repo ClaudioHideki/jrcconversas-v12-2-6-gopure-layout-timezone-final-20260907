@@ -67,8 +67,12 @@ module JrcFlows::NativeResponderHooks
         raise JrcFlows::OwnershipGuard::Closed, 'FLOW_NATIVE_JOB_EPOCH_CHANGED'
       end
 
-      JrcFlows::NativeResponders.perform(inbox: inbox, path: 'agent-bot-webhook', reference: "native-bot:#{delivery_id}", kind: 'EXTERNAL',
-                                         bot: bot) do
+      # Only retries scheduled for an explicit retryable HTTP response receive a new ledger slot.
+      # A replay of the same attempt keeps its reference and its external idempotency key.
+      attempt = exception_executions.to_h.fetch([Webhooks::Trigger::RetryableError].to_s, 0)
+      reference = "native-bot:#{delivery_id}"
+      reference += ":http-retry-#{attempt}" if attempt.positive?
+      JrcFlows::NativeResponders.perform(inbox: inbox, path: 'agent-bot-webhook', reference: reference, kind: 'EXTERNAL', bot: bot) do
         super(url, payload, webhook_type, secret: secret, delivery_id: delivery_id)
       end
     end

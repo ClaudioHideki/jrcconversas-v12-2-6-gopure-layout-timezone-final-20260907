@@ -1,8 +1,8 @@
 require 'rails_helper'
 
 require_relative '../../support/gopure_historical_import'
-RSpec.describe GoPureHistoricalImport do
-  let(:source) { described_class.new(account, admin) }
+RSpec.describe 'GoPure historical Service Desk adapters' do
+  let(:source) { GoPureHistoricalImport.new(account, admin) }
   let(:account) { create(:account) }
   let(:admin) { create(:user, account: account, role: :administrator) }
   let(:unit) { create(:jrc_sd_unit, operator_company: create(:jrc_sd_operator_company, account: account)) }

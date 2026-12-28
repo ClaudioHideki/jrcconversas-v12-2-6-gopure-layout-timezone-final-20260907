@@ -1,6 +1,6 @@
 require 'rails_helper'
 
-RSpec.describe JrcNico::Delegation, 'commercial delegation' do
+RSpec.describe 'JrcNico::Delegation commercial delegation' do
   let(:account) { create(:account, custom_attributes: { 'nico_enabled' => true, 'nico_customer_delegation_enabled' => true }) }
   let(:user) { create(:user, account: account, role: :administrator) }
   let(:conversation) { create(:conversation, account: account) }
@@ -67,7 +67,8 @@ RSpec.describe JrcNico::Delegation, 'commercial delegation' do
     pipeline = JrcCrm::DefaultPipelineService.new(account).perform
     product = create(:jrc_crm_product, account: account, unit_price_cents: 18_000)
     deal_command = plan(
-      'create_deal', title: 'Telefonia empresarial', pipeline_id: pipeline.id,
+      'create_deal',
+      title: 'Telefonia empresarial', pipeline_id: pipeline.id,
       stage_id: pipeline.stages.first.id, contact_id: conversation.contact_id
     )
     expect(deal_command.status).to eq('succeeded')

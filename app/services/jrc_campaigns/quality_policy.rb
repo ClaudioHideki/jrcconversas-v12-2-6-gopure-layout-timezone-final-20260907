@@ -14,7 +14,7 @@ class JrcCampaigns::QualityPolicy
   end
 
   def self.check_steps!(profile, campaign, inbox)
-    campaign.steps.where(kind: 'template').find_each do |step|
+    campaign.steps.find_each do |step|
       config = step.attributes.merge(step.inbox_overrides.to_h[inbox.id.to_s].to_h)
       reason = new(profile, inbox, name: config['template_name'], lang_code: config['template_language']).reason
       raise JrcCampaigns::ScheduleGuard::Closed, reason if reason
@@ -66,6 +66,7 @@ class JrcCampaigns::QualityPolicy
   end
 
   def template_problem
+    return if @key == '/'
     return unless @profile.fresh?(@sample, @inbox)
     return "Modelo #{@key} em vermelho. Revise antes de retomar." if @colors.last == 'RED'
 
