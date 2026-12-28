@@ -5,7 +5,8 @@
 
 - [x] Restaurar os dois filtros originais e o agrupamento único de WhatsApp. A seção adicional Construtora recebe as conversas abertas e pendentes da caixa autorizada, incluindo as novas ainda sem responsável.
 - [x] Conferir a separação, a troca de estado, as permissões e a contagem sem duplicações na lista. Preservar a operação dos outros canais. Nos testes isolados, o mesmo atendimento aparece uma vez mesmo quando muda de pendente para aberto.
-- [ ] Verificar publicação e cartão já existente após recarregar Atendimento no domínio público, sem disparos.
+- [x] Na versão 17858c9 a conversa de teste apareceu uma vez em Todas. Reproduzida a ausência em Minhas com a URA como responsável temporária. Corrigir a identificação do agente humano somente na fila da Construtora.
+- [ ] Confirmar o cartão da URA em Minhas e Todas após recarregar a página pública, sem disparos.
 
 ## 28/12 · Atendimento por caixa
 

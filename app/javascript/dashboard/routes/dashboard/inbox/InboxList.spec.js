@@ -75,7 +75,12 @@ describe('omnichannel inbox', () => {
       }
     );
     const open = { id: 101, inbox_id: 15, status: 'open', meta: {} };
-    const pending = { id: 102, inbox_id: 15, status: 'pending', meta: {} };
+    const pending = {
+      id: 102,
+      inbox_id: 15,
+      status: 'pending',
+      meta: { assignee_type: 'AgentBot', assignee: { id: 6 } },
+    };
     store.state.conversationPayload = [
       open,
       { id: 103, inbox_id: 11, status: 'open' },
@@ -121,6 +126,13 @@ describe('omnichannel inbox', () => {
       expect.objectContaining({ status: 'pending', inboxId: 15 })
     );
     store.state.conversations.find(c => c.id === 102).status = 'open';
+    await flushPromises();
+    expect(group.findAll('[data-testid="conversation"]')).toHaveLength(2);
+    const routed = store.state.conversations.find(c => c.id === 102);
+    routed.meta = { assignee_type: 'User', assignee: { id: 6 } };
+    await flushPromises();
+    expect(group.findAll('[data-testid="conversation"]')).toHaveLength(1);
+    routed.meta = { assignee_type: 'User', assignee: { id: 5 } };
     await flushPromises();
     expect(group.findAll('[data-testid="conversation"]')).toHaveLength(2);
     store.state.conversations.find(c => c.id === 102).status = 'resolved';
