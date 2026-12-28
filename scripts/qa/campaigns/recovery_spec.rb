@@ -108,6 +108,97 @@ RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable R
     expect(synthetic_list(10_000).entries.count).to eq(10_000)
   end
 
+  it 'forecasts 1113 restricted out of 1487 and enforces rest without touching consent' do
+    profile = monitoring
+    observe(profile, 'GREEN', 'GREEN')
+    past = fixture(1113)
+    history = JrcCampaigns::LaunchService.new(past).perform.recipients
+    history.find_each { |row| row.update!(status: 'failed', failed_at: Time.current, metadata: { meta_error_code: '131049' }) }
+    campaign = fixture(1487)
+    rows = JrcCampaigns::AudienceInsights.new(campaign).call.fetch(:rows)
+    expect(rows.size).to eq(1487)
+    expect(rows.count { |row| row[:recent_streak] == 1 }).to eq(1113)
+    expect(JrcCampaigns::AudienceForecast.new(campaign, profile.settings, Time.current).eligible(rows).size).to eq(1487)
+    profile.configure!(profile.settings.merge('progressive' => true))
+    expect(JrcCampaigns::AudienceForecast.new(campaign, profile.settings, Time.current).eligible(rows).size).to eq(374)
+    execution = JrcCampaigns::LaunchService.new(campaign).perform
+    restricted = execution.recipients.find_by!(phone_number: history.first.phone_number)
+    expect(JrcCampaigns::TemplateRoute).not_to receive(:deliver)
+    JrcCampaigns::DispatchStepJob.perform_now(restricted.id, campaign.steps.first.id)
+    expect(restricted.reload).to be_skipped
+    expect(account.jrc_campaign_blacklists.count).to eq(0)
+  end
+
+  it 'reduces the next batch on yellow and stops queued work on template degradation' do
+    profile = monitoring
+    observe(profile, 'GREEN', 'GREEN')
+    campaign = fixture(5)
+    rows = JrcCampaigns::LaunchService.new(campaign).perform.recipients.order(:id).to_a
+    step = campaign.steps.first
+    allow(JrcCampaigns::TemplateRoute).to receive(:deliver).and_return(*rows.map { |row| "synthetic-#{row.id}" })
+    JrcCampaigns::DispatchStepJob.perform_now(rows.first.id, step.id)
+    observe(profile, 'YELLOW', 'GREEN')
+    rows[1, 2].each { |row| JrcCampaigns::DispatchStepJob.perform_now(row.id, step.id) }
+    expect(rows.third.reload.scheduled_at).to be > 5.minutes.from_now
+    observe(profile, 'GREEN', 'RED', 'PAUSED')
+    JrcCampaigns::DispatchStepJob.perform_now(rows.last.id, step.id)
+    expect(campaign.reload).to be_paused
+    expect(JrcCampaigns::TemplateRoute).to have_received(:deliver).twice
+  end
+
+  def schedule_synthetic(at)
+    campaign = fixture(2)
+    campaign.update!(trigger_type: 'scheduled', scheduled_at: at)
+    campaign.request_review!
+    campaign.approve!(user, campaign.review_digest)
+    campaign.launch!
+    campaign
+  end
+
+  it 'alerts once for five schedules, blocks approval and protects the paused campaign' do
+    travel_to Time.zone.parse('2026-12-28 14:00 UTC')
+    profile = monitoring
+    observe(profile, 'GREEN', 'GREEN')
+    scheduled = Array.new(5) { |i| schedule_synthetic((i + 1).hours.from_now) }
+    draft = fixture(2)
+    draft.request_review!
+    observe(profile, 'RED', 'GREEN')
+    2.times { JrcCampaigns::ScheduleRisk.new(profile).check }
+    scheduled.each { |row| expect(row.events.where(event_type: 'schedule_risk').count).to eq(1) }
+    expect { draft.approve!(user, draft.review_digest) }.to raise_error(ActiveRecord::RecordInvalid)
+    scheduled.first.pause!
+    expect { scheduled.first.resume! }.to raise_error(ActiveRecord::RecordInvalid)
+    expect(scheduled.first.reload).to be_paused
+  end
+
+  it 'rechecks official portfolio capacity across inboxes and persists frequency caps across worker instances' do
+    profile = monitoring
+    observe(profile, 'GREEN', 'GREEN')
+    campaign = fixture(3)
+    rows = JrcCampaigns::LaunchService.new(campaign).perform.recipients.order(:id).to_a
+    step = campaign.steps.first
+    allow(JrcCampaigns::TemplateRoute).to receive(:deliver).and_return("synthetic-#{list_id}")
+    JrcCampaigns::DispatchStepJob.perform_now(rows.first.id, step.id)
+    verify_contact_windows(campaign, rows.first)
+    profile.configure!(profile.settings.merge('portfolio' => 1))
+    other = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false).inbox
+    other.channel.update!(provider_config: inbox.channel.provider_config.merge('phone_number_id' => '80802'))
+    sample = profile.samples.fetch(inbox.id.to_s).first.merge('phone_id' => '80802')
+    profile.record!(other, sample)
+    usage = JrcCampaigns::TrafficGate.usage(campaign, 24.hours.ago)
+    window = JrcCampaigns::PortfolioWindow.new(campaign, other, profile.reload, usage)
+    expect(window.decision(rows.second.phone_number).first).to eq(:pause)
+    expect(window.decision(rows.first.phone_number)).to be_nil
+  end
+
+  def verify_contact_windows(campaign, row)
+    inputs = [{ phone: row.phone_number }, { phone: '+5511989999999' }]
+    JrcCampaigns::TrafficGate::WINDOWS.each_key do |key|
+      remaining = JrcCampaigns::AudienceForecast.new(campaign, { key => 1 }, Time.current).eligible(inputs)
+      expect(remaining).to eq([inputs.last])
+    end
+  end
+
   def concurrent(count, &)
     Array.new(count) { Thread.new { ActiveRecord::Base.connection_pool.with_connection(&) } }.map(&:value)
   end

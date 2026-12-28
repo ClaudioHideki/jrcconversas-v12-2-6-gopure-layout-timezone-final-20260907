@@ -54,6 +54,23 @@ RSpec.describe JrcCampaigns::QualityPolicy do
     expect { profile.rules_for(create(:inbox)) }.to raise_error(ArgumentError)
   end
 
+  it 'keeps the last red observation closed when an API outage follows it' do
+    profile.configure!('monitor' => true)
+    observe('RED', 'GREEN')
+    profile.record!(inbox, { 'at' => Time.current.to_f, 'error' => true, 'number' => 'UNKNOWN', 'templates' => {} })
+    expect(described_class.new(profile.reload, inbox, info).reason).to include('crítica')
+  end
+
+  it 'uses webhook notifications as refresh signals and ignores the claimed color' do
+    account.enable_features!('jrc_campaigns')
+    observe('RED', 'GREEN')
+    change = { field: 'phone_number_quality_update', value: { quality_rating: 'GREEN' } }
+    event = { object: 'whatsapp_business_account', entry: [{ id: '456', changes: [change] }] }
+    expect { Webhooks::WhatsappEventsJob.perform_now(event) }.to have_enqueued_job(JrcCampaigns::QualityJob).with(profile.id)
+    expect(profile.reload.settings.fetch('notices').size).to eq(1)
+    expect(described_class.new(profile, inbox, info).reason).to include('vermelho')
+  end
+
   it 'clears a green rating when the template query fails with an expired token' do
     root = "https://graph.facebook.com/#{Whatsapp::GraphApiVersion.current}"
     headers = { 'Content-Type' => 'application/json' }

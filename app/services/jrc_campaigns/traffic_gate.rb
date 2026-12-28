@@ -3,6 +3,15 @@ class JrcCampaigns::TrafficGate
             'TIER_100K' => 100_000, 'TIER_UNLIMITED' => 0 }.freeze
   WINDOWS = { 'frequency' => 1, 'weekly' => 7, 'monthly' => 30 }.freeze
 
+  def self.usage(campaign, since)
+    contacts = JrcCampaigns::Recipient.where(campaign: campaign.account.jrc_campaigns.where(delivery_channel: 'whatsapp'))
+    query = <<~SQL.squish
+      jrc_campaign_deliveries.sent_at > ? OR
+      (jrc_campaign_deliveries.status IN ('sending','unknown') AND (jrc_campaign_deliveries.metadata->>'reserved_at')::bigint > ?)
+    SQL
+    JrcCampaigns::Delivery.where(recipient: contacts).where(query, since, since.to_i)
+  end
+
   def initialize(recipient, delivery, info)
     @recipient = recipient
     @campaign = recipient.campaign
@@ -19,12 +28,17 @@ class JrcCampaigns::TrafficGate
       @policy = JrcCampaigns::QualityPolicy.new(@profile, @recipient.inbox, @info)
       @now = Time.current
       decision = evaluate
-      @delivery.update!(metadata: @delivery.metadata.merge('reserved_at' => @now.to_i)) if decision.nil? && capacity_control?
+      record_reservation if decision.nil? && capacity_control?
       decision
     end
   end
 
   private
+
+  def record_reservation
+    data = { 'reserved_at' => @now.to_i, 'model_key' => [@info[:name], @info[:lang_code]].join('/') }
+    @delivery.update!(metadata: @delivery.metadata.merge(data))
+  end
 
   def capacity_control?
     keys = %w[portfolio pilot batch spacing rest_hours] + WINDOWS.keys
@@ -43,7 +57,9 @@ class JrcCampaigns::TrafficGate
     cap = @rules['pilot'].to_i
     return unless cap.positive? && @policy.pilot?
 
-    scope = recent.where(inbox_id: @recipient.inbox_id, step: @delivery.step)
+    scope = recent.where(inbox_id: @recipient.inbox_id)
+    model_key = [@info[:name], @info[:lang_code]].join('/')
+    scope = scope.where("metadata->>'model_key' = ? OR step_id = ?", model_key, @delivery.step_id)
     [:pause, 'Lote piloto concluído. Confira a qualidade do modelo antes de retomar.'] if scope.limit(cap).count >= cap
   end
 
@@ -75,12 +91,6 @@ class JrcCampaigns::TrafficGate
 
   def recent(days = 1)
     self.class.usage(@campaign, @now - days.days).where.not(id: @delivery.id)
-  end
-
-  def self.usage(campaign, since)
-    contacts = JrcCampaigns::Recipient.where(campaign: campaign.account.jrc_campaigns.where(delivery_channel: 'whatsapp'))
-    JrcCampaigns::Delivery.where(recipient: contacts)
-                          .where("sent_at > ? OR (status IN ('sending','unknown') AND (metadata->>'reserved_at')::bigint > ?)", since, since.to_i)
   end
 
   def forms

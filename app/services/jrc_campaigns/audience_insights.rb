@@ -40,13 +40,20 @@ class JrcCampaigns::AudienceInsights
     rows.sort_by! { |row| attempted_at(row) }.reverse!
     at = attempted_at(rows.first) if rows.any?
     reasons = rows.map { |row| JrcCampaigns::FailureReason.category(row[6], row[7]) }
-    totals(rows).merge(phone: phone, last_attempt: at, restrictions: reasons.take_while { |reason| reason == 'marketing' }.size,
+    streak = recent_streak(rows, reasons)
+    consecutive = reasons.take_while { |reason| reason == 'marketing' }.size
+    totals(rows).merge(recent_streak: streak, phone: phone, last_attempt: at, restrictions: consecutive,
                        refused: @stops.include?(key(phone)) || reasons.include?('opt_out'), blocked: @blocked.include?(key(phone)),
                        rest: HOURS.select { |hours| at && at > @at - hours.hours })
   end
 
+  def recent_streak(rows, reasons)
+    recent = rows.first(5).take_while { |row| attempted_at(row) > @at - 15.days }
+    reasons.first(recent.size).take_while { |reason| reason == 'marketing' }.size
+  end
+
   def attempted_at(row)
-    row[1] || row[2] || row[3]
+    row.values_at(1, 2, 3).compact.max
   end
 
   def totals(rows)

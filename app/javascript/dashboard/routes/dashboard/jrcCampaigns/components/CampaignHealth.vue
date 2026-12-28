@@ -21,6 +21,15 @@ const color = (sample, value, i) => {
     '⚪ Desconhecido'
   );
 };
+const bar = (point, name, i) => {
+  const score = !i && expired(point) ? 'UNKNOWN' : point.templates?.[name];
+  const [height, backgroundColor] = {
+    GREEN: ['100%', '#078468'],
+    YELLOW: ['66%', '#c98804'],
+    RED: ['33%', '#c92943'],
+  }[score] || ['20%', '#8b94a3'];
+  return { height, backgroundColor };
+};
 const rate = (count, total) =>
   total ? ((count / total) * 100).toFixed(1) + '%' : '—';
 const { t } = useI18n();
@@ -29,6 +38,7 @@ const data = ref(null);
 const busy = ref(false);
 const note = ref('');
 const fields = {
+  pilot: 'Máximo do piloto para modelos sem classificação',
   weekly: 'Mensagens por número em 7 dias',
   monthly: 'Mensagens por número em 30 dias',
   failure_percent: 'Pausar a partir de falhas no lote (%)',
@@ -45,6 +55,10 @@ const fields = {
 };
 const rules = ref({});
 const selected = ref({});
+const activeRules = settings =>
+  Object.entries(fields)
+    .filter(([key]) => settings[key] > 0)
+    .map(([key, label]) => label + ' · ' + settings[key]);
 const date = at =>
   new Date(at * 1000).toLocaleString('pt-BR', {
     timeZone: 'America/Sao_Paulo',
@@ -150,6 +164,21 @@ onUnmounted(() => clearInterval(timer));
           }}
         </button>
       </section>
+      <div class="rounded-lg bg-n-alpha-1 p-2">
+        <strong>{{ labelFor('SAVED') }}</strong>
+        <p v-for="item in activeRules(data.settings)" :key="item">{{ item }}</p>
+        <p v-if="!activeRules(data.settings).length">
+          {{ labelFor('NO_LIMITS') }}
+        </p>
+        <p>
+          {{ labelFor('REST') }} ·
+          {{ data.settings.progressive ? 'Ativo' : 'Desativado' }}
+        </p>
+        <p>
+          {{ labelFor('ADAPTIVE') }} ·
+          {{ data.settings.adaptive ? 'Ativo' : 'Desativado' }}
+        </p>
+      </div>
       <details v-if="data.alerts?.length">
         <summary>{{ labelFor('ALERTS') }}</summary>
         <p v-for="([id, at, reason], i) in data.alerts" :key="i">
@@ -177,13 +206,16 @@ onUnmounted(() => clearInterval(timer));
             {{ color(point, point.number, i).split(' ')[0] }}
           </button>
         </div>
-        <select v-model="selected[id]" :aria-label="labelFor('history')">
+        <select v-model="selected[id]" :aria-label="labelFor('NUMBER_HISTORY')">
           <option :value="undefined">{{ labelFor('LATEST') }}</option>
           <option v-for="(sample, i) in history" :key="i" :value="i">
             {{ date(sample.at) }} · {{ color(sample, sample.number, i) }}
           </option>
         </select>
-        <div v-for="sample in [history[selected[id] || 0]]" :key="sample.at">
+        <div
+          v-for="sample in [history[selected[id] || 0] || history[0]]"
+          :key="sample.at"
+        >
           <p>
             {{ labelFor('NUMBER') }}
             {{ color(sample, sample.number, selected[id]) }} ·
@@ -194,7 +226,26 @@ onUnmounted(() => clearInterval(timer));
           <p v-if="!selected[id] && expired(sample)" class="text-n-ruby-11">
             {{ sample.reason || labelFor('ERROR') }}
           </p>
-          <div v-for="(score, name) in sample.templates" :key="name">
+          <div
+            v-for="(score, name) in sample.templates"
+            :key="name"
+            class="my-2 border-t border-n-weak pt-2"
+          >
+            <div class="flex h-6 items-end gap-1" :aria-label="name">
+              <button
+                v-for="(point, i) in history.slice(0, 24)"
+                :key="point.at"
+                type="button"
+                class="w-3 rounded-t"
+                :style="bar(point, name, i)"
+                :title="
+                  date(point.at) +
+                  ' · ' +
+                  color(point, point.templates?.[name], i)
+                "
+                @click="selected[id] = i"
+              />
+            </div>
             {{ name }} · {{ sample.details?.[name]?.category || '—' }} ·
             {{ sample.details?.[name]?.status || 'UNKNOWN' }} ·
             {{ color(sample, score, selected[id]) }}
@@ -261,15 +312,7 @@ onUnmounted(() => clearInterval(timer));
               : 'Monitoramento desativado'
           }}
         </p>
-        <label>
-          {{ labelFor('PILOT') }}
-          <input
-            v-model.number="rules.pilot"
-            type="number"
-            min="0"
-            max="10000"
-          />
-        </label>
+        <p>{{ labelFor('PILOT') }}</p>
         <label>
           <input
             v-model="rules.official"

@@ -159,7 +159,14 @@ try {
       await click('Confirmar novo público e revisar');
       await p.getByText(/^Revisei as mensagens/).waitFor();
       await p.getByText('+5511999998880', {exact:true}).waitFor({state:'detached'});
-      await p.getByText('+5511999998881', {exact:true}).waitFor();
+      const approved = p.getByRole('heading', { name:'Destinatários aprovados' }).locator('xpath=ancestor::section[1]');
+      for (const suffix of ['1','2','3']) {
+        await approved.getByText('+551199999888'+suffix, {exact:true}).waitFor();
+      }
+    } else {
+      const renew = p.getByText('Iniciar nova revisão', {exact:true});
+      await renew.or(p.getByText(/^Revisei as mensagens/)).first().waitFor();
+      if (await renew.isVisible()) await renew.click();
     }
     await p
       .getByText(/^Revisei as mensagens/)
@@ -167,7 +174,9 @@ try {
       .locator('input[type=checkbox]')
       .check();
     await click('Histórico e simulação de descanso');
+    await p.getByText('Histórico e simulação de descanso', {exact:true}).locator('..').locator('select').selectOption('72');
     await p.screenshot({path:'tmp/isolated-qa/simulacao.png'});
+    await p.getByRole('heading',{name:'Destinatários aprovados'}).scrollIntoViewIfNeeded();
     await p.screenshot({path:'tmp/isolated-qa/revisao-'+(changed?'novo':'editado')+'.png'});
     await click('Aprovar este público e configuração');
     await action(/^Agendar para /);

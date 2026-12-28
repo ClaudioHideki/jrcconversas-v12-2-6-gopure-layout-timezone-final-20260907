@@ -3,6 +3,7 @@ class JrcCampaigns::QualityWebhook
 
   # Only a refresh signal. Never trust scores, limits or URLs in the webhook.
   def self.handle(params)
+    params = params.with_indifferent_access if params.is_a?(Hash)
     return false unless params[:object] == 'whatsapp_business_account' && FIELDS.include?(params.dig(:entry, 0, :changes, 0, :field))
 
     waba = params.dig(:entry, 0, :id).to_s

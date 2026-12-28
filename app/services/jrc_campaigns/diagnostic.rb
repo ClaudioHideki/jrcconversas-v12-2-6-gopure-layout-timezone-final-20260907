@@ -62,8 +62,11 @@ class JrcCampaigns::Diagnostic
   def assess_limits(inbox, rows)
     rules = @profile&.rules_for(inbox) || {}
     conflicts(inbox)
-    strategy(rules, rows)
-    capacity(inbox, rows)
+    eligible = JrcCampaigns::AudienceForecast.new(@campaign, rules, projected_at).eligible(rows)
+    excluded = rows.size - eligible.size
+    check(excluded.positive? ? 'yellow' : 'green', "Descanso ou frequência: #{excluded} · Elegíveis na caixa #{inbox.name}: #{eligible.size}")
+    strategy(rules, eligible)
+    capacity(inbox, eligible)
   end
 
   def template(link, step)
@@ -126,8 +129,7 @@ class JrcCampaigns::Diagnostic
 
   def strategy(rules, rows)
     batch = rules['batch'].to_i
-    rest = rows.count { |row| resting?(rules, row) }
-    check(rest.positive? ? 'yellow' : 'green', "Descanso individual previsto: #{rest} · Frequência em 24h/7d/30d: #{limits(rules)}")
+    check('gray', "Limites em 24h/7d/30d: #{limits(rules)}")
     return check('gray', 'Lotes desativados. Duração conforme a capacidade do provedor.') unless batch.positive?
 
     waits = [(rows.size.to_f / batch).ceil - 1, 0].max
@@ -136,14 +138,5 @@ class JrcCampaigns::Diagnostic
 
   def limits(rules)
     rules.values_at('frequency', 'weekly', 'monthly').map { |value| value.to_i.nonzero? || 'off' }.join('/')
-  end
-
-  def resting?(rules, row)
-    return false unless row[:last_attempt]
-
-    hours = rules['rest_hours'].to_i
-    streak = [row[:restrictions], 5].min
-    hours = [hours, JrcCampaigns::AudienceInsights::HOURS[streak - 1]].max if rules['progressive'] && streak.positive?
-    row[:last_attempt] + hours.hours > projected_at
   end
 end

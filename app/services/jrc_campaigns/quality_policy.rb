@@ -50,13 +50,25 @@ class JrcCampaigns::QualityPolicy
   private
 
   def number_problem
-    return unknown_reason unless @profile.fresh?(@sample, @inbox)
+    return stale_reason unless @profile.fresh?(@sample, @inbox)
     return "Número da caixa #{@inbox.id} em vermelho. Revise antes de retomar." if @colors.first == 'RED'
 
     status = @sample['status']
     return unknown_reason if status.blank? || status == 'UNKNOWN'
 
     "Caixa #{@inbox.id} sem conexão confirmada (#{status})." unless status == 'CONNECTED'
+  end
+
+  def stale_reason
+    previous = @profile.samples.fetch(@inbox.id.to_s, []).find { |row| !row['error'] && @profile.matches_channel?(row, @inbox) }
+    return unknown_reason unless previous && critical?(previous)
+
+    'Dados desatualizados após leitura crítica. Atualize a consulta à Meta antes de retomar.'
+  end
+
+  def critical?(previous)
+    status = previous.dig('details', @key, 'status')
+    previous['number'] == 'RED' || previous.dig('templates', @key) == 'RED' || %w[PAUSED DISABLED REJECTED].include?(status)
   end
 
   def unknown_reason

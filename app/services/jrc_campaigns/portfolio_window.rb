@@ -67,7 +67,7 @@ class JrcCampaigns::PortfolioWindow
   end
 
   def capacity
-    local = @rules['portfolio'].to_i
+    local = [@profile.settings['portfolio'].to_i, @rules['portfolio'].to_i].select(&:positive?).min || 0
     return local unless @rules['official']
 
     tier = JrcCampaigns::TrafficGate::TIERS[@profile.tier(@inbox)]
