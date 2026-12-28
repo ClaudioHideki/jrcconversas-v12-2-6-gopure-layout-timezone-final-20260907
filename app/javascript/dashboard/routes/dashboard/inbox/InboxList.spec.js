@@ -4,6 +4,7 @@ import { createStore } from 'vuex';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { INBOX_TYPES } from 'dashboard/helper/inbox';
 import JrcContactCenterAPI from 'dashboard/api/jrcContactCenter';
+import ConversationApi from 'dashboard/api/inbox/conversation';
 import InboxList from './InboxList.vue';
 
 const mocks = vi.hoisted(() => ({ route: null, router: null }));
@@ -15,6 +16,9 @@ vi.mock('vue-router', async importOriginal => ({
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }));
 vi.mock('dashboard/api/jrcContactCenter', () => ({
   default: { calls: vi.fn(), context: vi.fn(), agentState: vi.fn() },
+}));
+vi.mock('dashboard/api/inbox/conversation', () => ({
+  default: { get: vi.fn() },
 }));
 enableAutoUnmount(afterEach);
 
@@ -57,72 +61,84 @@ const mountInbox = () =>
   });
 
 describe('omnichannel inbox', () => {
-  it('shows the assigned box by name even for an agent with one WhatsApp inbox', async () => {
-    store.state.inboxes[0].name = 'Loja designada';
-    const wrapper = mountInbox();
-    await flushPromises();
-    expect(
-      wrapper.get('[data-channel="whatsapp-11"] [title]').attributes('title')
-    ).toBe('Loja designada');
-    expect(wrapper.findAll('[data-channel^="whatsapp"]')).toHaveLength(1);
-    expect(store.state.filters.assigneeType).toBe('me');
-  });
-
-  it('separates WhatsApp inboxes, including empty ones, without double counting', async () => {
-    store.state.inboxes[0].name = 'Loja A';
+  it('keeps the two original filters and groups only Construtora separately', async () => {
     store.state.inboxes.push(
-      { id: 21, name: 'Loja B', channel_type: INBOX_TYPES.WHATSAPP },
       {
-        id: 22,
-        name: 'Externa',
-        account_id: 2,
+        id: 14,
+        name: 'WhatsApp GoPure 0801',
+        channel_type: INBOX_TYPES.WHATSAPP,
+      },
+      {
+        id: 15,
+        name: 'Construtora JRC - WhatsApp Oficial',
         channel_type: INBOX_TYPES.WHATSAPP,
       }
     );
-    store.state.conversationPayload = [{ id: 301, inbox_id: 11 }];
+    const open = { id: 101, inbox_id: 15, status: 'open', meta: {} };
+    const pending = { id: 102, inbox_id: 15, status: 'pending', meta: {} };
+    store.state.conversationPayload = [
+      open,
+      { id: 103, inbox_id: 11, status: 'open' },
+      { id: 104, inbox_id: 14, status: 'open' },
+    ];
+    ConversationApi.get.mockImplementation(async ({ status }) => ({
+      data: {
+        data: {
+          payload:
+            status === 'pending'
+              ? [
+                  pending,
+                  { ...pending, id: 105, inbox_id: 14 },
+                  { ...pending, id: 106, meta: { assignee: { id: 6 } } },
+                  { ...pending, id: 107, account_id: 2 },
+                ]
+              : [open],
+        },
+      },
+    }));
     const wrapper = mountInbox();
     await flushPromises();
-    const section = id => wrapper.get(`[data-channel="whatsapp-${id}"]`);
-    expect(section(11).get('[data-testid="conversation"]').text()).toBe('301');
-    expect(section(21).find('[data-testid="conversation"]').exists()).toBe(
-      false
+    expect(wrapper.find('[data-status]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-channel^="whatsapp"]')).toHaveLength(1);
+    const group = wrapper.get('[data-channel="construtora"]');
+    expect(
+      group
+        .findAll('[data-testid="conversation"]')
+        .map(c => c.text())
+        .sort()
+    ).toEqual(['101', '102']);
+    expect(
+      wrapper
+        .get('[data-channel="whatsapp"]')
+        .findAll('[data-testid="conversation"]')
+    ).toHaveLength(2);
+    expect(wrapper.findAll('[data-testid="conversation"]')).toHaveLength(4);
+    expect(store.state.filters).toMatchObject({
+      status: 'open',
+      assigneeType: 'me',
+    });
+    expect(ConversationApi.get).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'pending', inboxId: 15 })
     );
-    expect(wrapper.find('[data-channel="whatsapp-22"]').exists()).toBe(false);
-    expect(wrapper.find('[data-channel="whatsapp"]').exists()).toBe(false);
-    expect(wrapper.findAll('[data-testid="conversation"]')).toHaveLength(1);
-    await section(11).get('button').trigger('click');
-    expect(section(21).get('button').attributes('aria-expanded')).toBe('true');
+    store.state.conversations.find(c => c.id === 102).status = 'open';
+    await flushPromises();
+    expect(group.findAll('[data-testid="conversation"]')).toHaveLength(2);
+    store.state.conversations.find(c => c.id === 102).status = 'resolved';
+    await flushPromises();
+    expect(group.findAll('[data-testid="conversation"]')).toHaveLength(1);
   });
 
-  it('loads pending on the chosen inbox from page one and preserves the allowed assignee', async () => {
+  it('never loads the separate inbox when it is outside the active account', async () => {
     store.state.inboxes.push({
-      id: 21,
-      name: 'Loja B',
+      id: 15,
+      name: 'Construtora JRC - WhatsApp Oficial',
+      account_id: 2,
       channel_type: INBOX_TYPES.WHATSAPP,
     });
-    store.state.conversationPayload = [
-      { id: 301, inbox_id: 11 },
-      { id: 302, inbox_id: 21 },
-    ];
-    mocks.route.query = { channel: 'whatsapp-21', assignee: 'all' };
     const wrapper = mountInbox();
     await flushPromises();
-    await wrapper.get('[data-status="pending"]').trigger('click');
-    await flushPromises();
-    expect(store.state.filters).toMatchObject({
-      status: 'pending',
-      page: 1,
-      assigneeType: 'me',
-      inboxId: 21,
-    });
-    expect(wrapper.get('[data-testid="conversation"]').text()).toBe('302');
-    expect(wrapper.findAll('[data-testid="conversation"]')).toHaveLength(1);
-    expect(wrapper.find('[data-channel="voice"]').exists()).toBe(false);
-    mocks.route.query = { channel: 'whatsapp', status: 'unknown' };
-    await flushPromises();
-    expect(store.state.filters.status).toBe('open');
-    expect(store.state.filters.inboxId).toBeUndefined();
-    expect(wrapper.findAll('[data-testid="conversation"]')).toHaveLength(2);
+    expect(wrapper.find('[data-channel="construtora"]').exists()).toBe(false);
+    expect(ConversationApi.get).not.toHaveBeenCalled();
   });
 
   it('uses the HOYA workspace without enabling Call Center or requesting voice data', async () => {
@@ -197,6 +213,11 @@ describe('omnichannel inbox', () => {
         getChatListLoadingStatus: () => false,
         getChatListErrorStatus: state => state.conversationError,
       },
+      mutations: {
+        SET_ALL_CONVERSATION(state, rows) {
+          state.conversations.push(...rows);
+        },
+      },
       actions: {
         'inboxes/get': vi.fn(),
         'conversationPage/reset': vi.fn(),
@@ -205,7 +226,7 @@ describe('omnichannel inbox', () => {
           state.conversations = [];
         },
         updateChatListFilters: ({ state }, filters) => {
-          state.filters = { ...state.filters, ...filters };
+          state.filters = filters;
         },
         fetchAllConversations: ({ state }) => {
           state.conversationError = false;
