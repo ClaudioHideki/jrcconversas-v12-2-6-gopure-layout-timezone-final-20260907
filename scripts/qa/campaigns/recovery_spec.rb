@@ -181,7 +181,8 @@ RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable R
     JrcCampaigns::DispatchStepJob.perform_now(rows.first.id, step.id)
     verify_contact_windows(campaign, rows.first)
     profile.configure!(profile.settings.merge('portfolio' => 1))
-    other = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false).inbox
+    other = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', phone_number: '+15550000802',
+                                      sync_templates: false, validate_provider_config: false).inbox
     other.channel.update!(provider_config: inbox.channel.provider_config.merge('phone_number_id' => '80802'))
     sample = profile.samples.fetch(inbox.id.to_s).first.merge('phone_id' => '80802')
     profile.record!(other, sample)

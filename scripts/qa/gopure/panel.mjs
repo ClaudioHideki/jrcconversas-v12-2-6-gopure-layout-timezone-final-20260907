@@ -152,9 +152,14 @@ try {
       .selectOption('approved::pt_BR');
     await click('Próximo');
     await p.getByText(/Público original:/).first().waitFor();
+    await p.getByText(/Aprovação da Meta: APPROVED/).first().waitFor();
     await p.getByText(/Diagnóstico preventivo da campanha/).first().scrollIntoViewIfNeeded();
     await p.screenshot({path:'tmp/isolated-qa/diagnostico-'+(changed?'novo':'editado')+'.png',fullPage:true});
-    await click('Salvar e revisar');
+    await click(changed ? 'Salvar e revisar' : 'Salvar alterações');
+    if (!changed) {
+      await p.getByText('Rascunho', {exact:true}).first().waitFor();
+      await action('Revisar e aprovar envio');
+    }
     if (changed) {
       await click('Confirmar novo público e revisar');
       await p.getByText(/^Revisei as mensagens/).waitFor();
@@ -184,6 +189,7 @@ try {
   };
   await schedule('14');
   await saveAndApprove(true);
+  await p.screenshot({path:'tmp/isolated-qa/agendada.png'});
   await action('Pausar');
   await p.getByText('Pausada', { exact: true }).first().waitFor();
   await p.screenshot({path:'tmp/isolated-qa/pausa.png'});

@@ -17,7 +17,7 @@ class JrcCampaigns::Diagnostic
     history(rows)
     links.each { |link| inspect_link(link, rows) }
     check('gray', 'Escolha uma caixa para verificar a qualidade.') if links.empty?
-    @checks
+    @checks.uniq
   end
 
   private
@@ -55,6 +55,7 @@ class JrcCampaigns::Diagnostic
     raise ArgumentError unless inbox.account_id == @account.id
     return unless inbox.channel_type == 'Channel::Whatsapp' && inbox.channel.provider == 'whatsapp_cloud'
 
+    number_health(inbox)
     @campaign.steps.select { |step| step.kind == 'template' }.each { |step| template(link, step) }
     assess_limits(inbox, rows)
   end
@@ -81,18 +82,42 @@ class JrcCampaigns::Diagnostic
     check('red', e.message)
   end
 
-  def quality(inbox, info)
+  def number_health(inbox)
     return check('gray', "#{inbox.name} · Configure o monitoramento.") unless @profile
 
-    policy = JrcCampaigns::QualityPolicy.new(@profile, inbox, info)
-    number, model = @profile.readings(inbox, info)
-    check(level(number), "#{inbox.name} · Número: #{number}")
-    check(level(model), "#{info[:name]} · Modelo: #{model || 'UNKNOWN'}")
-    check('red', policy.reason) if policy.reason
+    rules = @profile.rules_for(inbox)
+    check('yellow', 'Monitoramento automático desativado. Revise as proteções.') unless rules['monitor']
+    number = @profile.readings(inbox, {}).first
+    check(level(number, rules), "#{inbox.name} · Número: #{number}")
+    reason = JrcCampaigns::QualityPolicy.new(@profile, inbox, {}).reason
+    check('red', reason) if reason
   end
 
-  def level(color)
+  def quality(inbox, info)
+    return check('gray', 'Escolha o modelo e confira o monitoramento.') unless @profile && info[:name].present?
+
+    policy = JrcCampaigns::QualityPolicy.new(@profile, inbox, info)
+    rules = @profile.rules_for(inbox)
+    model = @profile.readings(inbox, info)[1]
+    check(level(model, rules), "#{info[:name]} · Modelo: #{model || 'UNKNOWN'}")
+    approval(inbox, info)
+    check('red', policy.reason) if policy.reason
+    check('yellow', "Piloto de até #{rules['pilot']} envios em 24h.") if policy.pilot? && rules['pilot'].to_i.positive?
+  end
+
+  def approval(inbox, info)
+    sample = @profile.samples.dig(inbox.id.to_s, 0)
+    return check('gray', 'Aprovação atual da Meta indisponível.') unless @profile.fresh?(sample, inbox)
+
+    status = sample.dig('details', [info[:name], info[:lang_code]].join('/'), 'status')
+    return check('gray', 'Aprovação atual da Meta indisponível.') if status.blank? || status == 'UNKNOWN'
+
+    check(status == 'APPROVED' ? 'green' : 'red', "Aprovação da Meta: #{status}")
+  end
+
+  def level(color, rules)
     return 'gray' if color.blank? || color == 'UNKNOWN'
+    return 'red' if (rules['monitor'] && color == 'RED') || Array(rules['pause']).include?(color)
 
     color == 'GREEN' ? 'green' : 'yellow'
   end

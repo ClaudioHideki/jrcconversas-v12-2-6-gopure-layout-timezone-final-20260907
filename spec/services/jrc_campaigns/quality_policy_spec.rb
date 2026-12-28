@@ -61,6 +61,14 @@ RSpec.describe JrcCampaigns::QualityPolicy do
     expect(described_class.new(profile.reload, inbox, info).reason).to include('crítica')
   end
 
+  it 'requires a current recognized tier when the official limit is enabled' do
+    profile.configure!('monitor' => true, 'official' => true)
+    expect(observe('GREEN', 'GREEN').reason).to include('Limite oficial')
+    sample = profile.samples.fetch(inbox.id.to_s).first.merge('tier' => 'TIER_2K')
+    profile.record!(inbox, sample)
+    expect(described_class.new(profile.reload, inbox, info).reason).to be_nil
+  end
+
   it 'uses webhook notifications as refresh signals and ignores the claimed color' do
     account.enable_features!('jrc_campaigns')
     observe('RED', 'GREEN')

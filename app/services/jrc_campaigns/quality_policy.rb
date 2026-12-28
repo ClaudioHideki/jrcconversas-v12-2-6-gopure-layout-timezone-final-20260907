@@ -42,12 +42,17 @@ class JrcCampaigns::QualityPolicy
     if @rules['monitor']
       problem = number_problem || template_problem
       return problem if problem
+      return 'Limite oficial indisponível. Atualize a consulta à Meta.' if missing_limit?
     end
     flagged = @colors & Array(@rules['pause'])
     "Proteção de qualidade WhatsApp: #{flagged.join(', ')}" if flagged.any?
   end
 
   private
+
+  def missing_limit?
+    @rules['official'] && !JrcCampaigns::TrafficGate::TIERS.key?(@profile.tier(@inbox))
+  end
 
   def number_problem
     return stale_reason unless @profile.fresh?(@sample, @inbox)
