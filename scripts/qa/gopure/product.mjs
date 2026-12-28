@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { flow } from './flow.mjs';
 import assert from 'node:assert/strict';
 
-const origin = 'http://127.0.0.1:3010';
+const origin = process.env.QA_ORIGIN || 'http://127.0.0.1:3010';
 const [id, other] = process.env.QA_IDS.split(',');
 const browser = await chromium.launch({ headless: true });
 const p = await browser.newPage({ locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', viewport: {width:1650,height:1000} });
@@ -44,11 +44,12 @@ try {
     return route.continue();
   });
   await p.goto(origin+'/app/login');
-  await p.locator('input[type=email],input[autocomplete=username]').first().fill(credentials('administrator').email);
+  await p.locator('input:visible:not([type=password])').first().fill(credentials('administrator').email);
   await p.locator('input[type=password]').fill(process.env.QA_PASSWORD);
-  await p.locator('input[type=password]').press('Enter');
+  await p.getByRole('button',{name:/^(Login|Entrar)$/i}).click();
   await p.waitForURL('**/app/accounts/**');
   assert.ok(scripts>0);
+  await p.waitForTimeout(1800);
   await p.screenshot({path:'tmp/isolated-qa/login.png'});
   await p.goto(origin+'/app/accounts/'+id+'/jrc-campanhas');
   await p.getByText('Nova campanha',{exact:true}).first().waitFor();

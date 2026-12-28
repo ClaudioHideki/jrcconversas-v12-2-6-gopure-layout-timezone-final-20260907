@@ -21,3 +21,14 @@ vendor/bundle
 .DS_Store
 *.swp
 *~
+**/.env*
+.github
+scripts/qa
+tests
+test
+**/*.sqlite*
+**/*.p12
+**/master.key
+docs
+**/*.bak*
+**/*.docx

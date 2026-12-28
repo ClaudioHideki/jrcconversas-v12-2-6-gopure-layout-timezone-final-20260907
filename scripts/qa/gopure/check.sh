@@ -11,6 +11,9 @@ run() {
   "$@" >"$out/$name.log" 2>&1 || rc=$?
   printf '%s\n' "$rc" >"$out/$name.rc"
   echo "$name exit=$rc"
+  if [[ $1 == node_modules/.bin/vitest ]]; then
+    sed -E 's/\x1b\[[0-9;]*m//g' "$out/$name.log" | grep -E '^ +Tests +[0-9]+' | tail -1 || true
+  fi
   grep -E '^[[:space:]]*[0-9]+ examples?, [0-9]+ failures?|^ +Tests +[0-9]|^ +Test Files +[0-9]|^spec/[^ ]+:[0-9]+|^rspec ./spec/|^app/[^ ]+:[0-9]+' "$out/$name.log" | cut -c1-180 | tail -40 || true
   if [[ -s "$out/$name.json" ]]; then
     ruby -rjson -e 'JSON.parse(File.read(ARGV.first)).fetch("examples", []).each { |e| puts "QA_PENDING " + e.slice("id","file_path","line_number","full_description","pending_message").to_json if e["status"]=="pending" }' "$out/$name.json"
@@ -38,6 +41,9 @@ spec() {
   local name=$1
   shift
   run "$name" bundle exec ruby scripts/nico-specs.rb "$@" --format progress --format json --out "$out/$name.json"
+  if ((failure == 0)); then
+    ruby -rjson -e 's = JSON.parse(File.read(ARGV.first)).fetch("summary"); abort unless s.fetch("example_count").positive? && s.fetch("pending_count").zero?' "$out/$name.json" || failure=1
+  fi
 }
 if [[ $1 == frontend ]]; then
   mapfile -t vue < tmp/lint-vue
@@ -105,32 +111,37 @@ case "$1" in
     exit "$failure" ;;
   *) exit 2 ;;
 esac
-case "$1" in
-  desk) export POSTGRES_DATABASE=jrc_sd_bc_portal_concurrency_20261025_test JRC_SD_CONCURRENCY=1 JRC_SD_INTEGRATED_CONCURRENCY=1 ;;
-  operations|channels|nico) export POSTGRES_DATABASE=jrc_rel_sd_r345_concurrency_test JRC_SD_CONCURRENCY=1 ;;
-esac
-if [[ $POSTGRES_DATABASE != campaign_recovery_gopure_test ]]; then
-  export DB_POOL_SIZE=20
-  run disposable bundle exec rails db:create db:schema:load
-  (( failure == 0 )) || exit "$failure"
-fi
 mapfile -t files < <(find spec -type f -name '*_spec.rb' | grep -Ei "$pattern" | grep -Ev '/(jrc_nico/delegation_commercial|migrations/extend_jrc_nico_helpdesk_delivery|jrc_migrations/go_pure_historical_import|migrations/jrc_crm_commercial_cycle)_spec.rb$' | sort)
 (( ${#files[@]} > 0 )) || exit 3
-if [[ $1 == nico ]]; then
-  regular=()
-  gates=()
-  for f in "${files[@]}"; do
-    if grep -q JRC_NICO_GATE_CONCURRENCY "$f"; then gates+=("$f"); else regular+=("$f"); fi
-  done
-  files=("${regular[@]}")
-  (export POSTGRES_DATABASE=jrc_nico_gate_test JRC_NICO_GATE_CONCURRENCY=1; failure=0
-   run gate_db bundle exec rails db:create db:schema:load
-   (( failure == 0 )) || exit "$failure"
-   (( ${#gates[@]} > 0 )) || exit 3
-   spec gate "${gates[@]}"
-   exit "$failure") || failure=1
-fi
+# Never mix committed concurrency fixtures with transactional examples.
+regular=()
+committed=()
+gates=()
+for f in "${files[@]}"; do
+  if grep -q JRC_NICO_GATE_CONCURRENCY "$f"; then
+    gates+=("$f")
+  elif [[ $1 =~ ^(operations|channels|desk|nico)$ ]] && grep -Eq 'JrcServiceDeskConcurrency|:sd_concurrency|JRC_SD_(INTEGRATED_)?CONCURRENCY' "$f"; then
+    committed+=("$f")
+  else
+    regular+=("$f")
+  fi
+done
+(( ${#regular[@]} + ${#committed[@]} + ${#gates[@]} == ${#files[@]} )) || exit 3
+files=("${regular[@]}")
 for ((i=0; i<${#files[@]}; i+=35)); do
   spec "$1-$i" "${files[@]:i:35}"
 done
+if (( ${#gates[@]} )); then
+  export POSTGRES_DATABASE=jrc_nico_gate_test JRC_NICO_GATE_CONCURRENCY=1 DB_POOL_SIZE=20
+  run gate_db bundle exec rails db:create db:schema:load
+  spec gate "${gates[@]}"
+fi
+if (( ${#committed[@]} )); then
+  export POSTGRES_DATABASE=jrc_rel_sd_r345_concurrency_test JRC_SD_CONCURRENCY=1 DB_POOL_SIZE=20
+  if [[ $1 == desk ]]; then
+    export POSTGRES_DATABASE=jrc_sd_bc_portal_concurrency_20261025_test JRC_SD_INTEGRATED_CONCURRENCY=1
+  fi
+  run disposable bundle exec rails db:create db:schema:load
+  spec committed "${committed[@]}"
+fi
 exit "$failure"

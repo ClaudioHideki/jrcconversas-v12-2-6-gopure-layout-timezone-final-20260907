@@ -150,24 +150,76 @@ jobs:
           load: true
           push: false
           provenance: false
-      - name: Validate compiled assets, Rails and Sidekiq
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.13.0
+      - name: Install isolated browser
+        working-directory: scripts/qa/gopure
         run: |
-          set -eu
-          docker run --rm --network none --entrypoint sh "$IMAGE" -ec 'test -n "$(find public -name "*.js" -size +100k -print -quit)" && test -n "$(find public -name "*.css" -size +1k -print -quit)"'
-          bash scripts/qa/campaigns/image_smoke.sh "$IMAGE"
+          npm ci --ignore-scripts
+          node node_modules/playwright-core/cli.js install --with-deps chromium
+      - name: Validate compiled assets, Rails and Sidekiq
+        env:
+          DB_SERVICE: ${{ job.services.postgres.id }}
+          CACHE_SERVICE: ${{ job.services.redis.id }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint sh "$IMAGE" -ec '
+            test -n "$(find public -name "*.js" -size +100k -print -quit)"
+            test -n "$(find public -name "*.css" -size +1k -print -quit)"
+            test -z "$(find /app -type f \( -name ".env*" -o -name "*.sqlite*" -o -name "master.key" -o -name "*.p12" \) -print -quit)"
+            if grep -rlE "^-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----" /app >/dev/null; then exit 1; fi
+          '
+          rc=0
+          bash scripts/qa/gopure/image.sh > "$RUNNER_TEMP/qa.log" 2>&1 || rc=$?
+          grep -E '^(migrations|fixtures|browser|worker|restart|recovery|QA verification|Product error|Status |Page error|.*\.rb:[0-9]+:in )' "$RUNNER_TEMP/qa.log" | cut -c1-140 | tail -18 || true
+          exit "$rc"
+      - name: Seal production asset screenshots
+        if: always()
+        run: |
+          set -euo pipefail
+          if compgen -G 'tmp/isolated-qa/*.png' >/dev/null; then
+            tar czf - tmp/isolated-qa/*.png | openssl cms -encrypt -aes-256-cbc -binary -stream -outform DER -out "$RUNNER_TEMP/panel.cms" .github/release/qa-recipient.pem
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encrypted-image-panel
+          path: ${{ runner.temp }}/panel.cms
+          retention-days: 7
       - name: Seal tested image for local recipient
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker save "$IMAGE" | gzip -1 | openssl cms -encrypt -aes-256-cbc -binary -stream -outform DER -out "$RUNNER_TEMP/image.cms" .github/release/qa-recipient.pem
-          echo "$IMAGE $DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
-          sha256sum "$RUNNER_TEMP/image.cms" | tee -a "$GITHUB_STEP_SUMMARY"
+          umask 077
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:3072 -nodes -subj /CN=EphemeralVerification -days 1 -keyout check.key -out check.crt 2>/dev/null
+          docker save "$IMAGE" | gzip -1 > image.tar.gz
+          src=$(sha256sum image.tar.gz | cut -d' ' -f1)
+          openssl cms -encrypt -aes-256-cbc -binary -stream -outform DER -in image.tar.gz -out image.cms "$GITHUB_WORKSPACE/.github/release/qa-recipient.pem" check.crt
+          restored=$(openssl cms -decrypt -binary -inform DER -in image.cms -recip check.crt -inkey check.key | sha256sum | cut -d' ' -f1)
+          test "$src" = "$restored"
+          before=$(docker image inspect --format '{{.Id}}' "$IMAGE")
+          docker rm -f gopure-evolution-rails-smoke gopure-evolution-sidekiq-smoke
+          docker image rm "$IMAGE"
+          openssl cms -decrypt -binary -inform DER -in image.cms -recip check.crt -inkey check.key | gzip -dc | docker load
+          test "$before" = "$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+          test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = amd64
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$GITHUB_SHA"
+          {
+            echo "$IMAGE $DIGEST $before"
+            echo "$src image.tar.gz"
+            sha256sum image.cms
+            stat --format='%n %s' image.tar.gz image.cms
+            docker image inspect --format 'Size {{.Size}}' "$IMAGE"
+            echo 'Encrypted archive verified and restored'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: sealed-${{ github.sha }}
           path: ${{ runner.temp }}/image.cms
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
           if-no-files-found: error

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-raise unless ENV['GOPURE_FIXTURE'] == 'offline' && %w[gopure_image_smoke campaign_recovery_gopure_test].include?(ENV.fetch('POSTGRES_DATABASE'))
+raise unless ENV.fetch('GOPURE_FIXTURE') == 'offline' && %w[gopure_image_smoke campaign_recovery_gopure_test].include?(ENV.fetch('POSTGRES_DATABASE'))
 
 module QaGraph
   def self.template
@@ -8,7 +8,7 @@ module QaGraph
       'quality_score' => { 'score' => 'GREEN' }, 'components' => [{ 'type' => 'BODY', 'text' => 'Convite de teste' }] }
   end
 
-  def get(url, *args, **kwargs)
+  def get(url, ...)
     return super unless URI(url).host == 'graph.facebook.com'
 
     data = case URI(url).path.split('/').last
@@ -25,5 +25,6 @@ module QaGraph
     Struct.new(:code, :parsed_response, :headers).new(200, data, {})
   end
 end
+
 require 'httparty'
 HTTParty.singleton_class.prepend(QaGraph)
