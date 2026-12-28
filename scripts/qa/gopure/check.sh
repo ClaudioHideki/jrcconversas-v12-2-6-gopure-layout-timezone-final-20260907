@@ -18,6 +18,9 @@ run() {
   if [[ "$name" == panel ]]; then
     grep -E '^(get|patch|put|post) /api/|^Panel Error|^ +Failure/Error:' "$out/$name.log" | tail -20 | cut -c1-150 || true
   fi
+  if [[ "$name" == product ]]; then
+    grep -E '^Product error|^Status |^Page error|^Error|^AssertionError|^at ' "$out/$name.log" | tail -15 | cut -c1-160 || true
+  fi
   if ((rc)); then
     if [[ -s "$out/$name.json" ]]; then
       ruby -rjson -e 'JSON.parse(File.read(ARGV.first)).fetch("examples", []).select { |e| e["status"]=="failed" }.first(40).each { |e| puts [e["file_path"],e["line_number"],Array(e.dig("exception","backtrace")).grep(%r{^\./(app|spec)/}).first(2).join(","),e.dig("exception","message").to_s.gsub(/\s+/," ")[0,420]].join(":") }' "$out/$name.json"
@@ -91,6 +94,8 @@ case "$1" in
   conversations) pattern='conversation|contacts?' ;;
   browser)
     run panel timeout 240 node scripts/qa/gopure/panel.mjs
+    run compiled node_modules/.bin/vite build --mode test
+    run product timeout 300 bash scripts/qa/gopure/product.sh
     exit "$failure" ;;
   storage)
     bundle exec sidekiq -e test -r ./scripts/qa/gopure/storage.rb -q isolated_storage -c 1 >"$out/worker.log" 2>&1 &
@@ -100,8 +105,31 @@ case "$1" in
     exit "$failure" ;;
   *) exit 2 ;;
 esac
+case "$1" in
+  desk) export POSTGRES_DATABASE=jrc_sd_bc_portal_concurrency_20261025_test JRC_SD_CONCURRENCY=1 JRC_SD_INTEGRATED_CONCURRENCY=1 ;;
+  operations|channels|nico) export POSTGRES_DATABASE=jrc_rel_sd_r345_concurrency_test JRC_SD_CONCURRENCY=1 ;;
+esac
+if [[ $POSTGRES_DATABASE != campaign_recovery_gopure_test ]]; then
+  export DB_POOL_SIZE=20
+  run disposable bundle exec rails db:create db:schema:load
+  (( failure == 0 )) || exit "$failure"
+fi
 mapfile -t files < <(find spec -type f -name '*_spec.rb' | grep -Ei "$pattern" | grep -Ev '/(jrc_nico/delegation_commercial|migrations/extend_jrc_nico_helpdesk_delivery|jrc_migrations/go_pure_historical_import|migrations/jrc_crm_commercial_cycle)_spec.rb$' | sort)
 (( ${#files[@]} > 0 )) || exit 3
+if [[ $1 == nico ]]; then
+  regular=()
+  gates=()
+  for f in "${files[@]}"; do
+    if grep -q JRC_NICO_GATE_CONCURRENCY "$f"; then gates+=("$f"); else regular+=("$f"); fi
+  done
+  files=("${regular[@]}")
+  (export POSTGRES_DATABASE=jrc_nico_gate_test JRC_NICO_GATE_CONCURRENCY=1; failure=0
+   run gate_db bundle exec rails db:create db:schema:load
+   (( failure == 0 )) || exit "$failure"
+   (( ${#gates[@]} > 0 )) || exit 3
+   spec gate "${gates[@]}"
+   exit "$failure") || failure=1
+fi
 for ((i=0; i<${#files[@]}; i+=35)); do
   spec "$1-$i" "${files[@]:i:35}"
 done
