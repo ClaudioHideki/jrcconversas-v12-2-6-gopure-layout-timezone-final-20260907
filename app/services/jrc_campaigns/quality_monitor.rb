@@ -17,20 +17,13 @@ class JrcCampaigns::QualityMonitor
   end
 
   def refresh(periodic: false, mode: nil, boxes: nil)
+    @catalogs = {}
+    @retry_after = nil
     @alert = false
     @cadence = JrcCampaigns::QualityCadence.new(@profile)
     mode ||= periodic ? :periodic : :manual
-    scope = @account.inboxes.where(channel_type: 'Channel::Whatsapp')
-    scope = scope.where(id: boxes) if boxes
-    scope.find_each do |inbox|
-      next unless inbox.channel&.provider == 'whatsapp_cloud'
-
-      refresh_box(inbox, mode)
-    end
-    return self.class.alert(@account) if mode == :launch && @alert
-    return if mode == :launch
-
-    risks = JrcCampaigns::ScheduleRisk.new(@profile).check
+    refresh_boxes(boxes, mode)
+    risks = mode != :launch && JrcCampaigns::ScheduleRisk.new(@profile).check
     self.class.alert(@account) if @alert || risks
   end
 
@@ -44,6 +37,17 @@ class JrcCampaigns::QualityMonitor
   end
 
   private
+
+  def refresh_boxes(boxes, mode)
+    scope = @account.inboxes.where(channel_type: 'Channel::Whatsapp')
+    scope = scope.where(id: boxes) if boxes
+    scope.find_each do |inbox|
+      next unless inbox.channel&.provider == 'whatsapp_cloud'
+
+      refresh_box(inbox, mode)
+      break if @retry_after
+    end
+  end
 
   def refresh_box(inbox, mode)
     connection = JrcCampaigns::HealthProfile.connection
@@ -63,6 +67,7 @@ class JrcCampaigns::QualityMonitor
     sample['waba'] = @config['business_account_id']
     previous = @profile.samples.dig(inbox.id.to_s, 0)
     sample['failures'] = previous.to_h['failures'].to_i + 1 if sample['error']
+    sample['retry_after'] = @retry_after if @retry_after
     sample['activity'] = activity(inbox)
     notify_change(sample, @profile.record!(inbox, sample))
   end
@@ -79,20 +84,27 @@ class JrcCampaigns::QualityMonitor
     phone = read(result['phone_id'], '', fields: 'quality_rating,status')
     result['number'] = color(phone['quality_rating'])
     result['status'] = phone['status'].presence || 'UNKNOWN'
-    templates(result)
-    result['waba'] = @config['business_account_id']
-    result['tier'] = official_tier
+    key = @config.values_at('business_account_id', 'api_key')
+    result.merge!(@catalogs[key] ||= fetch_catalog)
     result
   rescue StandardError => e
     Rails.logger.warn("WhatsApp quality account=#{@account.id} error=#{e.class}")
     reason = e.is_a?(QueryError) ? e.message : 'Consulta incompleta. Verifique a conexão com a Meta.'
-    result.merge('error' => true, 'reason' => reason, 'number' => 'UNKNOWN', 'templates' => {}, 'details' => {})
+    result.merge('error' => true, 'reason' => reason, 'number' => result['number'] == 'RED' ? 'RED' : 'UNKNOWN')
+  end
+
+  def fetch_catalog
+    data = { 'templates' => {}, 'details' => {} }
+    templates(data)
+    data.merge('tier' => official_tier)
   end
 
   def official_tier
     field = 'whatsapp_business_manager_messaging_limit'
     read(@config['business_account_id'], '', fields: field)[field]
   rescue StandardError
+    raise if @retry_after
+
     nil
   end
 
@@ -122,6 +134,7 @@ class JrcCampaigns::QualityMonitor
     url = "#{Whatsapp::CloudApiEndpoint.base_url}/#{Whatsapp::GraphApiVersion.current}/#{id}#{suffix}"
     response = HTTParty.get(url, query: params, timeout: 8, follow_redirects: false,
                                  headers: { 'Authorization' => "Bearer #{@config.fetch('api_key')}" })
+    @retry_after = [response.headers['retry-after'].to_i, 60].max if response.code == 429
     raise QueryError, error_reason(response) unless response.code == 200
 
     response.parsed_response

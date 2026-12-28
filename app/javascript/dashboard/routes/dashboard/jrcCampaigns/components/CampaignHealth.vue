@@ -14,7 +14,12 @@ const cadenceFields = {
   running_minutes: 'Campanha em andamento',
 };
 const range = history =>
-  history.filter(point => point.at * 1000 >= now.value - days.value * 86400000);
+  history.filter(
+    point =>
+      !point.error &&
+      point.at * 1000 >= now.value - days.value * 86400000 &&
+      point.at * 1000 <= now.value + 60000
+  );
 const badge = result => {
   const all = Object.values(result.catalog || {}).flatMap(box => [
     box.number,
@@ -48,14 +53,15 @@ const expired = sample =>
   now.value / 1000 - sample.at > 1800 ||
   sample.at > now.value / 1000 + 60;
 const color = (sample, value, i) => {
+  if (value === 'RED') return '🔴 Crítico';
   if (!i && expired(sample)) return '⚪ Desconhecido';
   return (
     { GREEN: '🟢 Saudável', YELLOW: '🟡 Atenção', RED: '🔴 Crítico' }[value] ||
     '⚪ Desconhecido'
   );
 };
-const bar = (point, name, i) => {
-  const score = !i && expired(point) ? 'UNKNOWN' : point.templates?.[name];
+const bar = (point, name) => {
+  const score = name ? point.templates?.[name] : point.number;
   const [height, backgroundColor] = {
     GREEN: ['100%', '#078468'],
     YELLOW: ['66%', '#c98804'],
@@ -88,6 +94,8 @@ const fields = {
 };
 const rules = ref({});
 const selected = ref({});
+const picked = (history, id) =>
+  range(history).find(point => point.at === selected.value[id]) || history[0];
 const activeRules = settings =>
   Object.entries(fields)
     .filter(([key]) => settings[key] > 0)
@@ -111,16 +119,7 @@ const run = async action => {
       indicator: badge(response.data),
       alerts: response.data.alerts?.length,
     });
-    if (action === 'poll' && data.value) {
-      Object.keys(selected.value).forEach(id => {
-        const current = data.value.samples[id]?.[selected.value[id]];
-        if (current)
-          selected.value[id] = response.data.samples[id]?.findIndex(
-            point => point.at === current.at
-          );
-      });
-    }
-    if (action === 'poll') {
+    if (action === 'poll' || action === 'refresh') {
       data.value = response.data;
       return;
     }
@@ -178,7 +177,10 @@ onUnmounted(() => clearInterval(timer));
         :aria-pressed="days === n"
         class="rounded-lg border px-3 py-2"
         :class="days === n ? 'bg-emerald-700 text-white' : 'border-n-weak'"
-        @click="days = n"
+        @click="
+          days = n;
+          selected = {};
+        "
       >
         {{ n }} {{ dayLabel }}
       </button>
@@ -274,37 +276,41 @@ onUnmounted(() => clearInterval(timer));
       >
         <strong>{{ data.inboxes[id] || 'Caixa removida' }}</strong>
         <div
-          class="flex gap-1 overflow-x-auto"
+          class="my-2 flex h-8 items-end gap-1 overflow-x-auto"
           :aria-label="labelFor('NUMBER_HISTORY')"
         >
           <button
             v-for="(point, i) in range(history)"
             :key="point.at"
             type="button"
-            :title="date(point.at) + ' · ' + color(point, point.number, i)"
-            @click="selected[id] = i"
-          >
-            {{ color(point, point.number, i).split(' ')[0] }}
-          </button>
+            class="w-3 shrink-0 rounded-t"
+            :style="bar(point)"
+            :title="date(point.at) + ' · ' + color(point, point.number, i + 1)"
+            @click="selected[id] = point.at"
+          />
         </div>
         <select v-model="selected[id]" :aria-label="labelFor('NUMBER_HISTORY')">
           <option :value="undefined">{{ labelFor('LATEST') }}</option>
-          <option v-for="(sample, i) in history" :key="i" :value="i">
+          <option
+            v-for="(sample, i) in range(history)"
+            :key="sample.at"
+            :value="sample.at"
+          >
             {{ date(sample.at) }} · {{ color(sample, sample.number, i) }}
           </option>
         </select>
-        <div
-          v-for="sample in [history[selected[id] || 0] || history[0]]"
-          :key="sample.at"
-        >
+        <div v-for="sample in [picked(history, id)]" :key="sample.at">
           <p>
             {{ labelFor('NUMBER') }}
-            {{ color(sample, sample.number, selected[id]) }} ·
+            {{ color(sample, sample.number, sample !== history[0]) }} ·
             {{ sample.phone_id }} · {{ sample.status || 'UNKNOWN' }} ·
             {{ date(sample.at) }} {{ labelFor('ZONE') }} ·
             {{ labelFor('TIER') }} {{ sample.tier || 'UNKNOWN' }}
           </p>
-          <p v-if="!selected[id] && expired(sample)" class="text-n-ruby-11">
+          <p
+            v-if="sample === history[0] && expired(sample)"
+            class="text-n-ruby-11"
+          >
             {{ sample.reason || labelFor('ERROR') }}
           </p>
           <div
@@ -322,18 +328,18 @@ onUnmounted(() => clearInterval(timer));
                 :key="point.at"
                 type="button"
                 class="w-3 shrink-0 rounded-t"
-                :style="bar(point, name, i)"
+                :style="bar(point, name)"
                 :title="
                   date(point.at) +
                   ' · ' +
-                  color(point, point.templates?.[name], i)
+                  color(point, point.templates?.[name], i + 1)
                 "
-                @click="selected[id] = i"
+                @click="selected[id] = point.at"
               />
             </div>
             {{ name }} · {{ sample.details?.[name]?.category || '—' }} ·
             {{ sample.details?.[name]?.status || 'UNKNOWN' }} ·
-            {{ color(sample, score, selected[id]) }}
+            {{ color(sample, score, sample !== history[0]) }}
           </div>
           <details v-if="sample.activity">
             <summary>{{ labelFor('ACTIVITY') }}</summary>

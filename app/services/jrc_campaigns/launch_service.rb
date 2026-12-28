@@ -5,12 +5,10 @@ class JrcCampaigns::LaunchService
 
   def perform(expected_at: nil)
     state = nil
-    JrcCampaigns::QualityMonitor.before_launch(campaign) if campaign.running? || (campaign.scheduled? && campaign.scheduled_at&.past?)
+    JrcCampaigns::QualityMonitor.before_launch(campaign) if due_for_check?(expected_at)
     campaign.with_lock do
-      next if expected_at && (!campaign.scheduled? || campaign.scheduled_at.to_i != expected_at.to_i)
-      next if campaign.scheduled? && campaign.scheduled_at.future?
-      next if campaign.status.in?(%w[canceled paused completed])
-      next campaign.latest_execution if campaign.running? && campaign.latest_execution&.running?
+      next if obsolete?(expected_at)
+      next campaign.latest_execution if already_running?
 
       state = campaign.attributes.slice('account_id', 'status', 'updated_at')
       validate_launch!
@@ -26,6 +24,21 @@ class JrcCampaigns::LaunchService
 
   attr_reader :campaign
 
+  def due_for_check?(expected)
+    !obsolete?(expected) && !already_running? && (campaign.scheduled? || campaign.running?)
+  end
+
+  def already_running?
+    campaign.running? && campaign.latest_execution&.running?
+  end
+
+  def obsolete?(expected)
+    return true if expected && (!campaign.scheduled? || campaign.scheduled_at.to_i != expected.to_i)
+    return true if campaign.status.in?(%w[canceled paused completed])
+
+    campaign.scheduled? && campaign.scheduled_at.future?
+  end
+
   def launch_execution
     execution = start_execution
     rows = campaign.review_snapshot.fetch('recipients')
@@ -40,22 +53,28 @@ class JrcCampaigns::LaunchService
   end
 
   def validate_launch!
-    if campaign.running? && campaign.trigger_type == 'scheduled' && !campaign.sequence_stage?
-      JrcCampaigns::ScheduleGuard.check!(campaign, manual: true)
-      if campaign.started_at && campaign.started_at < 15.minutes.ago
-        raise JrcCampaigns::ScheduleGuard::Closed,
-              'Confirmação vencida. Revise o início.'
-      end
-    end
-    campaign.ensure_approved! unless campaign.scheduled?
-    JrcCampaigns::QualityPolicy.check!(campaign) unless campaign.scheduled?
     if campaign.scheduled?
-      JrcCampaigns::ScheduleGuard.check!(campaign)
-      JrcCampaigns::Preflight.new(campaign).check!(workers: false)
-      campaign.events.create!(event_type: 'preflight', occurred_at: Time.current, payload: { checkpoint: 'launch' })
-      JrcCampaigns::ScheduleGuard.check!(campaign)
+      scheduled_preflight!
+    else
+      verify_confirmation! if campaign.running? && campaign.trigger_type == 'scheduled' && !campaign.sequence_stage?
+      campaign.ensure_approved!
+      JrcCampaigns::QualityPolicy.check!(campaign)
     end
     raise ArgumentError, 'A etapa ainda não começou.' if campaign.sequence_stage? && campaign.scheduled_at.future?
+  end
+
+  def verify_confirmation!
+    JrcCampaigns::ScheduleGuard.check!(campaign, manual: true)
+    return unless campaign.started_at && campaign.started_at < 15.minutes.ago
+
+    raise JrcCampaigns::ScheduleGuard::Closed, 'Confirmação vencida. Revise o início.'
+  end
+
+  def scheduled_preflight!
+    JrcCampaigns::ScheduleGuard.check!(campaign)
+    JrcCampaigns::Preflight.new(campaign).check!(workers: false)
+    campaign.events.create!(event_type: 'preflight', occurred_at: Time.current, payload: { checkpoint: 'launch' })
+    JrcCampaigns::ScheduleGuard.check!(campaign)
   end
 
   def build_recipients(execution)

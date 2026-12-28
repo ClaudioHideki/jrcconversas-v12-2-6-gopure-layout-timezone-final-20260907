@@ -45,6 +45,7 @@ RSpec.describe JrcCampaigns::Campaign, type: :request do
       path = url.sub(%r{^/api/v1/accounts/2/}, "/api/v1/accounts/#{account.id}/")
       raise unless path.start_with?("/api/v1/accounts/#{account.id}/jrc_campaigns")
 
+      travel 6.seconds if path.end_with?('/health/refresh')
       public_send(op, path, params: arg || {}, headers: headers.dup, as: :json)
       if path == base && op == 'post' && response.status == 201
         campaign = account.jrc_campaigns.find(response.parsed_body['id'])

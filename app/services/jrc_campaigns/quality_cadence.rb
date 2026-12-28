@@ -22,9 +22,8 @@ class JrcCampaigns::QualityCadence
 
     elapsed = Time.current.to_f - sample.fetch('at', 0)
     return elapsed >= retry_delay(sample) if sample['error']
-    return true if mode == :manual
+    return elapsed >= 5 if %i[manual webhook].include?(mode)
     return elapsed >= 60 if mode == :launch
-    return elapsed >= 5 if mode == :webhook
 
     elapsed >= minutes(inbox).minutes.to_i - 30
   end
@@ -32,7 +31,8 @@ class JrcCampaigns::QualityCadence
   private
 
   def retry_delay(sample)
-    [60 * (2**sample.fetch('failures', 1).clamp(1, 6).pred), 1800].min
+    progressive = 60 * (2**sample.fetch('failures', 1).clamp(1, 6).pred)
+    [[progressive, 1800].min, sample['retry_after'].to_i].max
   end
 
   def activity

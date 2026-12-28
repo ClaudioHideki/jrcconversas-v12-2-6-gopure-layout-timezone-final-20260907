@@ -134,6 +134,8 @@ try {
   await click('Próximo');
   await p.getByText('Operação e agendamento', { exact: true }).waitFor();
   await p.screenshot({ path: 'tmp/isolated-qa/config.png' });
+  await p.locator('small:visible').filter({hasText:'GREEN · CONNECTED'}).first().scrollIntoViewIfNeeded();
+  await p.screenshot({path:'tmp/isolated-qa/numero.png'});
   const date = new Date(Date.now() + 4 * 86400000);
   while ([6, 0].includes(date.getUTCDay()))
     date.setUTCDate(date.getUTCDate() + 1);
@@ -166,6 +168,7 @@ try {
       .filter({ has: p.locator('option[value="approved::pt_BR"]') })
       .first()
       .selectOption('approved::pt_BR');
+    await p.locator('p:visible').filter({hasText:'GREEN · APPROVED'}).first().scrollIntoViewIfNeeded();
     await p.screenshot({path:'tmp/isolated-qa/modelo.png'});
     await click('Próximo');
     await p.getByText(/Público original:/).first().waitFor();

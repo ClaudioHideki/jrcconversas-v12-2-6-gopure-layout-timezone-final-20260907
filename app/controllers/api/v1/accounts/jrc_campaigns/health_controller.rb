@@ -28,8 +28,9 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
   private
 
   def cloud_channels
-    @cloud_channels ||= Current.account.inboxes.where(channel_type: 'Channel::Whatsapp').includes(:channel)
-                                      .select { |box| box.channel&.provider == 'whatsapp_cloud' }
+    @cloud_channels ||= Current.account.inboxes.where(channel_type: 'Channel::Whatsapp').includes(:channel).select do |box|
+      box.channel&.provider == 'whatsapp_cloud'
+    end
   end
 
   def cloud_inboxes

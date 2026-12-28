@@ -140,8 +140,13 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
     sample['waba'].present? && sample['waba'] == inbox.channel.provider_config['business_account_id']
   end
 
+  def failed_red?(sample, inbox)
+    sample && sample['error'] && sample['number'] == 'RED' && matches_channel?(sample, inbox)
+  end
+
   def readings(inbox, info)
     sample = samples.dig(inbox.id.to_s, 0)
+    return ['RED'] if failed_red?(sample, inbox)
     return ['UNKNOWN'] unless fresh?(sample, inbox)
 
     return [sample['number']] if info[:name].blank?

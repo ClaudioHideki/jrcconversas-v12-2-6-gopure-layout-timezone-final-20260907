@@ -103,6 +103,37 @@ RSpec.describe JrcCampaigns::QualityPolicy do
     expect(profile.reload.settings.fetch('notices').size).to eq(1)
   end
 
+  it 'retains critical phone status during a template outage and backs off repeated failures' do
+    monitor = JrcCampaigns::QualityMonitor.new(profile)
+    allow(monitor).to receive(:read).and_return('quality_rating' => 'RED', 'status' => 'CONNECTED')
+    allow(monitor).to receive(:templates).and_raise(Timeout::Error)
+    2.times { monitor.refresh }
+    expect(profile.reload.samples.fetch(inbox.id.to_s).size).to eq(1)
+    expect(described_class.new(profile, inbox, info).reason).to include('vermelho')
+    travel 61.seconds
+    monitor.refresh
+    travel 61.seconds
+    monitor.refresh
+    expect(profile.reload.samples.fetch(inbox.id.to_s).size).to eq(2)
+    expect(profile.settings.fetch('notices').size).to eq(1)
+  end
+
+  it 'respects the provider retry window even when a manual or webhook refresh is requested' do
+    root = "https://graph.facebook.com/#{Whatsapp::GraphApiVersion.current}"
+    headers = { 'Content-Type' => 'application/json', 'Retry-After' => '600' }
+    request = stub_request(:get, "#{root}/123").with(query: { fields: 'quality_rating,status' })
+    request.to_return(status: 429, body: { error: { code: 4 } }.to_json, headers: headers)
+    monitor = JrcCampaigns::QualityMonitor.new(profile)
+    monitor.refresh
+    travel 5.minutes
+    monitor.refresh
+    monitor.refresh(mode: :webhook)
+    expect(request).to have_been_requested.once
+    travel 6.minutes
+    monitor.refresh
+    expect(request).to have_been_requested.twice
+  end
+
   it 'clears a green rating when the template query fails with an expired token' do
     root = "https://graph.facebook.com/#{Whatsapp::GraphApiVersion.current}"
     headers = { 'Content-Type' => 'application/json' }

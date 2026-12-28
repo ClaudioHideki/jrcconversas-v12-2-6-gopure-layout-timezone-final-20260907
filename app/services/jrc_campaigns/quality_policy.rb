@@ -55,8 +55,8 @@ class JrcCampaigns::QualityPolicy
   end
 
   def number_problem
-    return stale_reason unless @profile.fresh?(@sample, @inbox)
     return "Número da caixa #{@inbox.id} em vermelho. Revise antes de retomar." if @colors.first == 'RED'
+    return stale_reason unless @profile.fresh?(@sample, @inbox)
 
     status = @sample['status']
     return unknown_reason if status.blank? || status == 'UNKNOWN'
@@ -65,7 +65,9 @@ class JrcCampaigns::QualityPolicy
   end
 
   def stale_reason
-    previous = @profile.samples.fetch(@inbox.id.to_s, []).find { |row| !row['error'] && @profile.matches_channel?(row, @inbox) }
+    previous = @profile.samples.fetch(@inbox.id.to_s, []).find do |row|
+      (!row['error'] || row['number'] == 'RED') && @profile.matches_channel?(row, @inbox)
+    end
     return unknown_reason unless previous && critical?(previous)
 
     'Dados desatualizados após leitura crítica. Atualize a consulta à Meta antes de retomar.'

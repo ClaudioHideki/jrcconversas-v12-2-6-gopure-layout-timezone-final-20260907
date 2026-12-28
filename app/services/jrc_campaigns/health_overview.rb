@@ -17,21 +17,28 @@ class JrcCampaigns::HealthOverview
   def models
     cached = Array(@inbox.channel.message_templates).grep(Hash).map { |row| [row['name'], row['language']].join('/') }
     known = @sample.to_h.fetch('templates', {}).keys
-    (known | cached).to_h { |key| [key, reading(key)] }
+    (known | cached).index_with { |key| reading(key) }
   end
 
   def reading(key)
     name, language = key.to_s.split('/', 2)
     policy = JrcCampaigns::QualityPolicy.new(@profile, @inbox, name: name, lang_code: language)
-    status = key ? @sample&.dig('details', key, 'status') : @sample&.dig('status')
-    color = key ? @sample&.dig('templates', key) : @sample&.dig('number')
-    { color: @fresh ? color.presence || 'UNKNOWN' : 'UNKNOWN', status: @fresh ? status.presence || 'UNKNOWN' : 'UNKNOWN',
-      availability: availability(key, status, policy) }
+    status = current(key ? @sample.to_h.dig('details', key, 'status') : @sample.to_h['status'])
+    { color: rating(key), status: status, availability: policy.reason || availability(key, status, policy) }
+  end
+
+  def current(value)
+    @fresh && value.present? ? value : 'UNKNOWN'
+  end
+
+  def rating(key)
+    return 'RED' if key.nil? && @profile.failed_red?(@sample, @inbox)
+
+    current(key ? @sample.to_h.dig('templates', key) : @sample.to_h['number'])
   end
 
   def availability(key, status, policy)
-    return policy.reason if policy.reason
-    return 'Sem confirmação recente' unless @fresh && status.present? && status != 'UNKNOWN'
+    return 'Sem confirmação recente' if status == 'UNKNOWN'
     return 'Indisponível' if status != (key ? 'APPROVED' : 'CONNECTED')
     return 'Monitoramento desativado' unless @profile.settings['monitor']
     return 'Piloto limitado' if policy.pilot? && @profile.rules_for(@inbox)['pilot'].to_i.positive?
