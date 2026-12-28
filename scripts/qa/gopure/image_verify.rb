@@ -13,7 +13,18 @@ box = account.inboxes.sole
 campaign = account.jrc_campaigns.sole
 raise unless profile.settings.fetch('monitor') && campaign.scheduled? && campaign.sent_count.zero?
 raise unless campaign.scheduled_at.in_time_zone('America/Sao_Paulo').hour == 15 && campaign.estimated_recipients == 3
-raise unless JrcNico::RuntimeClient.new.respond_to?(:operate)
+client = JrcNico::RuntimeClient.new
+
+def client.transport(path, payload, account_id:)
+  raise unless path == '/v1/operate'
+
+  { 'request_id' => JSON.parse(payload).fetch('request_id'), 'account_id' => account_id, 'reply' => 'QA', 'mode' => 'fixture',
+    'tool' => 'none', 'arguments' => '{}', 'model' => 'fixture', 'usage' => nil }
+end
+
+result = client.operate(account_id: account.id, request_id: SecureRandom.uuid)
+raise unless result.values_at('arguments', 'reply') == [{}, 'QA']
+
 raise unless Sidekiq::Cron::Job.find('jrc_campaigns_quality_job')&.enabled?
 raise unless Sidekiq::ProcessSet.new.any?
 

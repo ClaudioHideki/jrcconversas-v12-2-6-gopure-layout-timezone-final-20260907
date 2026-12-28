@@ -31,33 +31,16 @@ RSpec.describe JrcNico::BrokerSendCommitGate do
     skip 'Opt-in requires an explicitly named disposable NICO test database' unless enabled
     with_modified_env(JRC_BROKER_ENABLED: 'true', JRC_BROKER_ALLOWED_ORIGINS: 'https://broker.example.test',
                       JRC_BROKER_CREDENTIAL_KEY: Base64.strict_encode64('k' * 32), FRONTEND_URL: 'https://central.example.test') do
-      clear_committed_fixtures
+      # Every example owns a new account and unique integration. Never truncate append-only audit data.
+      connection = ActiveRecord::Base.connection
+      raise 'Unexpected database' unless connection.current_database == database
+      raise 'Committed fixtures cannot run inside an outer transaction' if connection.transaction_open?
+
+      connection.clear_query_cache
       example.run
     ensure
-      clear_committed_fixtures
       Current.reset
     end
-  end
-
-  def clear_committed_fixtures
-    connection = ActiveRecord::Base.connection
-    raise 'Committed fixtures cannot run inside an outer transaction' if connection.transaction_open?
-
-    connection.clear_query_cache
-    tables = connection.tables - %w[schema_migrations ar_internal_metadata installation_configs]
-    previous_timeout = connection.select_value('SHOW lock_timeout')
-    connection.execute("SET lock_timeout='2s'")
-    begin
-      # The complete application-table set is explicit. Keep monotonic IDs and
-      # avoid resetting hundreds of unrelated sequences for every example.
-      connection.execute("TRUNCATE #{tables.map { |name| connection.quote_table_name(name) }.join(', ')}")
-    rescue ActiveRecord::LockWaitTimeout
-      activity = connection.select_all('SELECT pid,state,wait_event_type FROM pg_stat_activity WHERE datname=current_database()')
-      raise "Fixture cleanup was blocked; disposable DB sessions: #{activity.to_a.inspect}"
-    ensure
-      connection.execute("SET lock_timeout=#{connection.quote(previous_timeout)}")
-    end
-    connection.clear_query_cache
   end
 
   before do

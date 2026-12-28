@@ -28,5 +28,5 @@ def channel.validate_provider_config; end
 channel.message_templates = [QaGraph.template]
 channel.save!
 Inbox.create!(name: 'WhatsApp QA 0801', channel: channel, account: account)
-Redis::Alfred.delete(::Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
+Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
 puts "QA_IDS=#{account.id},#{other.id}"
