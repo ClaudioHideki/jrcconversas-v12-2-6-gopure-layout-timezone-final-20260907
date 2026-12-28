@@ -57,6 +57,17 @@ const mountInbox = () =>
   });
 
 describe('omnichannel inbox', () => {
+  it('shows the assigned box by name even for an agent with one WhatsApp inbox', async () => {
+    store.state.inboxes[0].name = 'Loja designada';
+    const wrapper = mountInbox();
+    await flushPromises();
+    expect(
+      wrapper.get('[data-channel="whatsapp-11"] [title]').attributes('title')
+    ).toBe('Loja designada');
+    expect(wrapper.findAll('[data-channel^="whatsapp"]')).toHaveLength(1);
+    expect(store.state.filters.assigneeType).toBe('me');
+  });
+
   it('separates WhatsApp inboxes, including empty ones, without double counting', async () => {
     store.state.inboxes[0].name = 'Loja A';
     store.state.inboxes.push(

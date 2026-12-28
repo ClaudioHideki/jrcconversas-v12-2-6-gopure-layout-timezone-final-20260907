@@ -100,15 +100,6 @@ const pending = computed(
   () => statusFilter.value === wootConstants.STATUS_TYPE.PENDING
 );
 
-const conversationFilters = computed(() => ({
-  assigneeType: assigneeFilter.value,
-  status: statusFilter.value,
-  // The shared store merges filters. Clear a previous inbox on "all".
-  inboxId: selectedInboxId.value,
-  sortBy: wootConstants.SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC,
-  page: page.value,
-}));
-
 const socialChannelKeys = [
   CHANNEL_TYPES.FACEBOOK,
   CHANNEL_TYPES.INSTAGRAM,
@@ -133,7 +124,7 @@ const whatsappOptions = computed(() => {
       Number.isSafeInteger(Number(box.id)) &&
       Number(box.id) > 0
   );
-  if (boxes.length < 2) return [];
+  if (boxes.length === 1 && !boxes[0].name?.trim()) return [];
   const presentation = INBOX_CHANNEL_PRESENTATION[CHANNEL_TYPES.WHATSAPP];
   return boxes.map(box => ({
     ...presentation,
@@ -148,6 +139,15 @@ const selectedInboxId = computed(
     whatsappOptions.value.find(option => option.key === channelFilter.value)
       ?.inboxId
 );
+
+const conversationFilters = computed(() => ({
+  assigneeType: assigneeFilter.value,
+  status: statusFilter.value,
+  // The shared store merges filters. Clear a previous inbox on "all".
+  inboxId: selectedInboxId.value,
+  sortBy: wootConstants.SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC,
+  page: page.value,
+}));
 
 const hasSocialChannels = computed(() =>
   configuredChannelKeys.value.some(key => socialChannelKeys.includes(key))

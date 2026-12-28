@@ -107,7 +107,7 @@ const conversation = computed(
 const nativeConversationReady = computed(() =>
   Boolean(
     props.currentConversationId &&
-    selectedChat.value?.id === props.currentConversationId
+      selectedChat.value?.id === props.currentConversationId
   )
 );
 const call = computed(() => callDetails.value?.call);
@@ -182,12 +182,6 @@ const channelKey = computed(() =>
     : getInboxChannelKey(props.inboxFor(conversation.value || {}))
 );
 const isWhatsApp = computed(() => channelKey.value === 'whatsapp');
-const selectedChannelLabel = computed(() => {
-  if (isWhatsApp.value && conversation.value) {
-    return props.inboxFor(conversation.value)?.name || channel.value?.label;
-  }
-  return channel.value?.label;
-});
 const requiresWhatsAppClosing = computed(() => {
   if (!props.context) return false;
   const inbox = props.inboxFor(conversation.value || {});
@@ -216,6 +210,12 @@ const channel = computed(() =>
     ? props.channels.find(item => item.key === 'voice')
     : INBOX_CHANNEL_PRESENTATION[channelKey.value]
 );
+const selectedChannelLabel = computed(() => {
+  if (isWhatsApp.value && conversation.value) {
+    return props.inboxFor(conversation.value)?.name || channel.value?.label;
+  }
+  return channel.value?.label;
+});
 const customerName = computed(
   () =>
     company.value?.trade_name ||
