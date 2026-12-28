@@ -37,11 +37,15 @@ class JrcCampaigns::HealthOverview
     current(key ? @sample.to_h.dig('templates', key) : @sample.to_h['number'])
   end
 
+  def limited_pilot?(policy)
+    policy.pilot? && @profile.rules_for(@inbox)['pilot'].to_i.positive?
+  end
+
   def availability(key, status, policy)
     return 'Sem confirmação recente' if status == 'UNKNOWN'
     return 'Indisponível' if status != (key ? 'APPROVED' : 'CONNECTED')
     return 'Monitoramento desativado' unless @profile.settings['monitor']
-    return 'Piloto limitado' if policy.pilot? && @profile.rules_for(@inbox)['pilot'].to_i.positive?
+    return 'Piloto limitado' if limited_pilot?(policy)
     return 'Atenção à cadência' if policy.caution?
 
     'Sem impedimento de qualidade'

@@ -98,6 +98,7 @@ describe('campaign page preserves the saved draft through review and launch', ()
       'sanitize',
       'blacklist',
       'reports',
+      'health',
     ]);
     expect(wrapper.text()).not.toContain('JRC_CAMPAIGNS.GOVERNANCE.CONSENTS');
   });

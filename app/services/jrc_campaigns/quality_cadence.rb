@@ -32,7 +32,10 @@ class JrcCampaigns::QualityCadence
 
   def retry_delay(sample)
     progressive = 60 * (2**sample.fetch('failures', 1).clamp(1, 6).pred)
-    [[progressive, 1800].min, sample['retry_after'].to_i].max
+    minimum = sample['retry_after'].to_i
+    return minimum if minimum > 1800
+
+    progressive.clamp(minimum, 1800)
   end
 
   def activity
