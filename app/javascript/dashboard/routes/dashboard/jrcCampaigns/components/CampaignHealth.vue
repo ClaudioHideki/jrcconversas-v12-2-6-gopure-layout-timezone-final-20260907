@@ -1,8 +1,28 @@
 <script setup>
-import { ref } from 'vue';
+import { onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from 'dashboard/api/jrcCampaigns';
 
+defineProps({ campaigns: { type: Array, default: () => [] } });
+defineEmits(['action']);
+const now = ref(Date.now());
+const timer = setInterval(() => {
+  now.value = Date.now();
+}, 15000);
+onUnmounted(() => clearInterval(timer));
+const expired = sample =>
+  sample.error ||
+  now.value / 1000 - sample.at > 1800 ||
+  sample.at > now.value / 1000 + 60;
+const color = (sample, value, i) => {
+  if (!i && expired(sample)) return '⚪ Desconhecido';
+  return (
+    { GREEN: '🟢 Saudável', YELLOW: '🟡 Atenção', RED: '🔴 Crítico' }[value] ||
+    '⚪ Desconhecido'
+  );
+};
+const rate = (count, total) =>
+  total ? ((count / total) * 100).toFixed(1) + '%' : '—';
 const { t } = useI18n();
 const labelFor = key => t('JRC_CAMPAIGNS.QUALITY.' + key);
 const data = ref(null);
@@ -16,6 +36,12 @@ const fields = {
   frequency: 'Mensagens por número em 24h',
   batch: 'Mensagens por lote',
   interval: 'Intervalo entre lotes (min)',
+  initial: 'Lote inicial no modo adaptativo',
+  growth: 'Acréscimo por 100 entregas confirmadas',
+  reduction: 'Redução do lote e aumento do intervalo no amarelo (%)',
+  spacing: 'Intervalo entre mensagens da caixa (s)',
+  observe: 'Observação adicional entre lotes (s)',
+  rest_hours: 'Descanso mínimo por contato (h)',
 };
 const rules = ref({});
 const selected = ref({});
@@ -31,6 +57,7 @@ const run = async action => {
     const response = await api.health(action, rules.value);
     data.value = response.data;
     rules.value = {
+      overrides: {},
       weekly: 0,
       monthly: 0,
       failure_percent: 0,
@@ -78,6 +105,32 @@ const run = async action => {
           {{ labelFor('REFRESH') }}
         </button>
       </div>
+      <section
+        v-for="item in campaigns.filter(c =>
+          ['running', 'paused'].includes(c.status)
+        )"
+        :key="item.id"
+      >
+        <strong>#{{ item.id }} · {{ item.name }}</strong>
+        {{ item.last_error }}
+        <button
+          type="button"
+          class="ml-2 text-n-blue-11"
+          @click="
+            $emit(
+              'action',
+              item,
+              item.status === 'running' ? 'pause' : 'resume'
+            )
+          "
+        >
+          {{
+            item.status === 'running'
+              ? 'Pausar campanha'
+              : 'Retomar após revisão'
+          }}
+        </button>
+      </section>
       <details v-if="data.alerts?.length">
         <summary>{{ labelFor('ALERTS') }}</summary>
         <p v-for="([id, at, reason], i) in data.alerts" :key="i">
@@ -94,24 +147,56 @@ const run = async action => {
         <select v-model="selected[id]" :aria-label="labelFor('history')">
           <option :value="undefined">{{ labelFor('LATEST') }}</option>
           <option v-for="(sample, i) in history" :key="i" :value="i">
-            {{ date(sample.at) }} · {{ sample.number }}
+            {{ date(sample.at) }} · {{ color(sample, sample.number, i) }}
           </option>
         </select>
         <div v-for="sample in [history[selected[id] || 0]]" :key="sample.at">
           <p>
-            {{ labelFor('NUMBER') }} {{ sample.number }} ·
+            {{ labelFor('NUMBER') }}
+            {{ color(sample, sample.number, selected[id]) }} ·
+            {{ sample.phone_id }} · {{ sample.status || 'UNKNOWN' }} ·
             {{ date(sample.at) }} {{ labelFor('ZONE') }} ·
             {{ labelFor('TIER') }} {{ sample.tier || 'UNKNOWN' }}
           </p>
-          <p
-            v-if="sample.error || Date.now() / 1000 - sample.at > 1800"
-            class="text-n-ruby-11"
-          >
-            {{ labelFor('ERROR') }}
+          <p v-if="!selected[id] && expired(sample)" class="text-n-ruby-11">
+            {{ sample.reason || labelFor('ERROR') }}
           </p>
           <div v-for="(score, name) in sample.templates" :key="name">
-            {{ name }} · {{ score }}
+            {{ name }} · {{ sample.details?.[name]?.category || '—' }} ·
+            {{ sample.details?.[name]?.status || 'UNKNOWN' }} ·
+            {{ color(sample, score, selected[id]) }}
           </div>
+          <details v-if="sample.activity">
+            <summary>{{ labelFor('ACTIVITY') }}</summary>
+            <p>
+              {{ labelFor('ACTIVE') }} ·
+              {{ sample.activity.active.join(', ') || '—' }}
+            </p>
+            <p>
+              {{ labelFor('REPEATED') }} · {{ sample.activity.repeated }} ·
+              {{ labelFor('WITHDRAWALS') }} · {{ sample.activity.withdrawals }}
+            </p>
+            <p
+              v-for="row in sample.activity.rows"
+              :key="row.campaign + row.template"
+            >
+              #{{ row.campaign }} · {{ row.template }} · {{ row.sent }}
+              {{ labelFor('SENT') }} ({{ row.hour }} {{ labelFor('HOUR') }}) ·
+              {{ row.delivered }} {{ labelFor('DELIVERED') }} ({{
+                rate(row.delivered, row.sent)
+              }}) · {{ row.read }} {{ labelFor('READ') }} ({{
+                rate(row.read, row.sent)
+              }}) · {{ row.replied }} {{ labelFor('REPLIED') }} ({{
+                rate(row.replied, row.sent)
+              }}) · {{ row.failed }} {{ labelFor('FAILED') }}
+              <span v-for="(n, code) in row.errors" :key="code">
+                · {{ code }} ({{ n }})
+              </span>
+            </p>
+            <p>
+              {{ labelFor('CAUTION') }}
+            </p>
+          </details>
         </div>
       </section>
       <fieldset :disabled="busy" class="grid gap-3">
@@ -158,6 +243,36 @@ const run = async action => {
             <input v-model.number="rules[key]" type="number" min="0" step="1" />
           </label>
         </div>
+        <details v-for="(name, id) in data.inboxes" :key="id">
+          <summary>{{ labelFor('OVERRIDES') }} · {{ name }}</summary>
+          <button
+            v-if="!rules.overrides[id]"
+            type="button"
+            @click="rules.overrides[id] = {}"
+          >
+            {{ labelFor('CUSTOM') }}
+          </button>
+          <div v-else class="grid gap-3 md:grid-cols-2">
+            <label v-for="(label, key) in fields" :key="key">
+              {{ label }}
+              <input
+                type="number"
+                min="0"
+                step="1"
+                :placeholder="String(rules[key] || 0)"
+                :value="rules.overrides[id][key]"
+                @input="
+                  $event.target.value === ''
+                    ? delete rules.overrides[id][key]
+                    : (rules.overrides[id][key] = $event.target.valueAsNumber)
+                "
+              />
+            </label>
+            <button type="button" @click="delete rules.overrides[id]">
+              {{ labelFor('DEFAULTS') }}
+            </button>
+          </div>
+        </details>
         <p>{{ labelFor('POLICY') }}</p>
         <button
           type="button"

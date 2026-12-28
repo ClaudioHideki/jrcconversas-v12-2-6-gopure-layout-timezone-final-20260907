@@ -1,0 +1,68 @@
+require 'rails_helper'
+
+RSpec.describe JrcCampaigns::QualityPolicy do
+  let(:account) { create(:account) }
+  let(:inbox) do
+    create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false).inbox
+  end
+  let(:profile) { JrcCampaigns::HealthProfile.create!(account: account) }
+  let(:info) { { name: 'sale', lang_code: 'pt_BR' } }
+
+  before do
+    inbox.channel.update!(provider_config: { 'api_key' => 'synthetic', 'phone_number_id' => '123', 'business_account_id' => '456' })
+    profile.configure!('monitor' => true, 'pause' => ['UNKNOWN'])
+  end
+
+  def observe(number, template, state = 'APPROVED', at: Time.current)
+    sample = { 'at' => at.to_i, 'number' => number, 'phone_id' => '123', 'waba' => '456', 'status' => 'CONNECTED',
+               'templates' => { 'sale/pt_BR' => template }, 'details' => { 'sale/pt_BR' => { 'status' => state } } }
+    profile.record!(inbox, sample)
+    described_class.new(profile.reload, inbox, info)
+  end
+
+  it 'distinguishes approval and quality on both axes' do
+    expect(observe('GREEN', 'GREEN').reason).to be_nil
+    expect(observe('GREEN', 'YELLOW')).to be_caution
+    expect(observe('YELLOW', 'GREEN')).to be_caution
+    expect(observe('GREEN', 'RED').reason).to include('sale/pt_BR')
+    expect(observe('RED', 'GREEN').reason).to include('vermelho')
+    expect(observe('UNKNOWN', 'GREEN').reason).to include('UNKNOWN')
+    expect(observe('GREEN', 'UNKNOWN').reason).to include('UNKNOWN')
+  end
+
+  %w[PAUSED DISABLED PENDING REJECTED].each do |state|
+    it "stops only the affected template on #{state}" do
+      profile.configure!('monitor' => true)
+      expect(observe('GREEN', 'GREEN', state).reason).to include(state)
+      expect(described_class.new(profile, inbox, info.merge(name: 'other')).reason).to be_nil
+    end
+  end
+
+  it 'does not roll back a critical reading on a late sample, and expires old data' do
+    2.times { observe('RED', 'GREEN') }
+    expect(observe('GREEN', 'GREEN', at: 1.minute.ago).reason).to include('vermelho')
+    expect(profile.settings.fetch('notices').size).to eq(1)
+    travel 31.minutes do
+      expect(described_class.new(profile, inbox, info).reason).to include('desatualizados')
+    end
+  end
+
+  it 'rejects foreign rules and persists inbox overrides' do
+    profile.configure!('spacing' => 3, 'overrides' => { inbox.id.to_s => { 'spacing' => 9 } })
+    expect(profile.reload.rules_for(inbox)['spacing']).to eq(9)
+    expect { profile.configure!('overrides' => { '0' => { 'spacing' => 1 } }) }.to raise_error(ArgumentError)
+    expect { profile.rules_for(create(:inbox)) }.to raise_error(ArgumentError)
+  end
+
+  it 'clears a green rating when the template query fails with an expired token' do
+    root = "https://graph.facebook.com/#{Whatsapp::GraphApiVersion.current}"
+    headers = { 'Content-Type' => 'application/json' }
+    stub_request(:get, "#{root}/123").with(query: { fields: 'quality_rating,status' })
+                                     .to_return(body: { quality_rating: 'GREEN', status: 'CONNECTED' }.to_json, headers: headers)
+    stub_request(:get, %r{graph.facebook.com/.*/456/message_templates}).to_return(
+      status: 401, body: { error: { code: 190 } }.to_json, headers: headers
+    )
+    JrcCampaigns::QualityMonitor.new(profile).refresh
+    expect(profile.reload.samples.fetch(inbox.id.to_s).first).to include('number' => 'UNKNOWN', 'reason' => /Token/)
+  end
+end

@@ -126,10 +126,10 @@ RSpec.describe 'Campaign manual audience safety', type: :request do
     channel.update!(provider_config: { 'api_key' => 'synthetic', 'phone_number_id' => '123', 'business_account_id' => '456' })
     root = "https://graph.facebook.com/#{Whatsapp::GraphApiVersion.current}"
     json = { 'Content-Type' => 'application/json' }
-    number = stub_request(:get, "#{root}/123").with(query: { fields: 'quality_rating' }, headers: { 'Authorization' => 'Bearer synthetic' })
-    number.to_return(body: { quality_rating: 'GREEN' }.to_json, headers: json)
+    number = stub_request(:get, "#{root}/123").with(query: { fields: 'quality_rating,status' }, headers: { 'Authorization' => 'Bearer synthetic' })
+    number.to_return(body: { quality_rating: 'GREEN', status: 'CONNECTED' }.to_json, headers: json)
     endpoint = "#{root}/456/message_templates"
-    query = { fields: 'name,language,quality_score,status', limit: '100' }
+    query = { fields: 'name,language,quality_score,status,category', limit: '100' }
     page = { data: [], paging: { next: 'ignored', cursors: { after: 'cursor' } } }
     stub_request(:get, endpoint).with(query: query).to_return(body: page.to_json, headers: json)
     row = { name: 'approved', language: 'pt_BR', status: 'APPROVED', quality_score: { score: 'RED' } }

@@ -23,7 +23,7 @@ RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable R
     inbox.channel.update!(message_templates: [{ 'name' => 'approved', 'language' => 'pt_BR', 'status' => 'APPROVED', 'components' => [] }])
   end
 
-  def fixture(size = 1_519)
+  def synthetic_list(size)
     import_id = SecureRandom.uuid
     list = nil
     (0...size).step(500) do |start|
@@ -35,6 +35,11 @@ RSpec.describe JrcCampaigns::Recovery, type: :integration do # rubocop:disable R
       batch = { id: import_id, offset: start, total: size }
       list = JrcCampaigns::ListImport.new(account, user, 'Synthetic', batch).receive(rows)
     end
+    list
+  end
+
+  def fixture(size = 1_519)
+    list = synthetic_list(size)
     campaign = account.jrc_campaigns.create!(name: 'Synthetic', created_by: user, inbox: inbox, audience_type: 'sanitized_list',
                                              audience_config: { sanitized_list_id: list.id },
                                              sending_window: { start: '00:00', end: '23:59', days: (0..6).to_a, timezone: 'UTC' })

@@ -168,6 +168,7 @@ class JrcCampaigns::Campaign < ApplicationRecord
   def resume!
     with_lock do
       ensure_status!('paused')
+      JrcCampaigns::QualityPolicy.check!(self)
       if paused_schedule?
         validate_launch_time!
         ensure_approved!

@@ -1,0 +1,71 @@
+class JrcCampaigns::QualityPolicy
+  def self.check!(campaign)
+    profile = JrcCampaigns::HealthProfile.find_by(account_id: campaign.account_id)
+    return unless profile && campaign.whatsapp?
+
+    campaign.sending_inbox_links.each do |link|
+      inbox = link.inbox
+      next unless inbox.channel.is_a?(Channel::Whatsapp) && inbox.channel.provider == 'whatsapp_cloud'
+
+      check_steps!(profile, campaign, inbox)
+    end
+  end
+
+  def self.check_steps!(profile, campaign, inbox)
+    campaign.steps.where(kind: 'template').each do |step|
+      config = step.attributes.merge(step.inbox_overrides.to_h[inbox.id.to_s].to_h)
+      reason = new(profile, inbox, name: config['template_name'], lang_code: config['template_language']).reason
+      raise JrcCampaigns::ScheduleGuard::Closed, reason if reason
+    end
+  end
+
+  def initialize(profile, inbox, info)
+    @profile = profile
+    @inbox = inbox
+    @key = [info[:name], info[:lang_code]].join('/')
+    @sample = profile.samples.dig(inbox.id.to_s, 0)
+    @colors = profile.readings(inbox, info)
+    @rules = profile.rules_for(inbox)
+  end
+
+  def caution?
+    @colors.include?('YELLOW')
+  end
+
+  def reason
+    if @rules['monitor']
+      problem = number_problem || template_problem
+      return problem if problem
+    end
+    flagged = @colors & Array(@rules['pause'])
+    "Proteção de qualidade WhatsApp: #{flagged.join(', ')}" if flagged.any?
+  end
+
+  private
+
+  def number_problem
+    return unknown_reason unless @profile.fresh?(@sample, @inbox)
+    return "Número da caixa #{@inbox.id} em vermelho. Revise antes de retomar." if @colors.first == 'RED'
+
+    status = @sample['status']
+    return unknown_reason if status.blank? || status == 'UNKNOWN'
+
+    "Caixa #{@inbox.id} sem conexão confirmada (#{status})." unless status == 'CONNECTED'
+  end
+
+  def unknown_reason
+    return unless Array(@rules['pause']).include?('UNKNOWN')
+
+    @sample&.fetch('reason', nil) || 'Dados ausentes ou desatualizados. Atualize a consulta à Meta.'
+  end
+
+  def template_problem
+    return unless @profile.fresh?(@sample, @inbox)
+    return "Modelo #{@key} em vermelho. Revise antes de retomar." if @colors.last == 'RED'
+
+    status = @sample.dig('details', @key, 'status')
+    return unknown_reason if status.blank? || status == 'UNKNOWN'
+
+    "Modelo #{@key} indisponível (#{status})." unless status == 'APPROVED'
+  end
+end

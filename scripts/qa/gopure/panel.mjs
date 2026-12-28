@@ -38,7 +38,7 @@ const server = await preview(opts);
 const browser = await chromium.launch({ headless: true });
 const child = spawn(
   'bundle',
-  ['exec', 'ruby', 'scripts/nico-specs.rb', 'scripts/qa/gopure/panel_spec.rb'],
+  ['exec', 'ruby', 'scripts/nico-specs.rb', 'scripts/qa/gopure/jrc_campaigns/campaign_panel_spec.rb'],
   { stdio: ['pipe', 'pipe', 'inherit'] }
 );
 const finished = new Promise(resolve => child.on('exit', resolve));
@@ -138,7 +138,9 @@ try {
       .selectOption('approved::pt_BR');
     await click('Próximo');
     await click('Salvar e revisar');
-    if (changed) await click('Confirmar novo público e revisar');
+    if (changed) {
+      await click('Confirmar novo público e revisar');
+    }
     await p
       .getByText(/^Revisei as mensagens/)
       .locator('..')
@@ -165,6 +167,7 @@ try {
   await p.screenshot({ path: 'tmp/isolated-qa/report.png' });
 } catch (error) {
   console.error('Panel Error', error.message);
+  if (p) console.error('Panel Error controls', (await p.locator('button:visible').allTextContents()).slice(-12).join('|'));
   await p?.screenshot({ path: 'tmp/isolated-qa/failure.png' });
   throw error;
 } finally {

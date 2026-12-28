@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 [[ $RAILS_ENV == test && $POSTGRES_DATABASE == campaign_recovery_gopure_test && $POSTGRES_HOST == 127.0.0.1 && $REDIS_URL == redis://127.0.0.1:6379/12 ]]
 out=tmp/isolated-qa
 mkdir -p "$out"
@@ -11,13 +12,16 @@ run() {
   printf '%s\n' "$rc" >"$out/$name.rc"
   echo "$name exit=$rc"
   grep -E '^[[:space:]]*[0-9]+ examples?, [0-9]+ failures?|^ +Tests +[0-9]|^ +Test Files +[0-9]|^spec/[^ ]+:[0-9]+|^rspec ./spec/|^app/[^ ]+:[0-9]+' "$out/$name.log" | cut -c1-180 | tail -40 || true
+  if [[ "$name" == panel ]]; then
+    grep -E '^(get|patch|put|post) /api/|^Panel Error|^ +Failure/Error:' "$out/$name.log" | tail -20 | cut -c1-150 || true
+  fi
   if ((rc)); then
     if [[ -s "$out/$name.json" ]]; then
-      ruby -rjson -e 'JSON.parse(File.read(ARGV.first)).fetch("examples", []).select { |e| e["status"]=="failed" }.first(40).each { |e| puts [e["file_path"],e["line_number"],Array(e.dig("exception","backtrace")).grep(%r{^\./app/}).first,e.dig("exception","message").to_s.gsub(/\s+/," ")[0,420]].join(":") }' "$out/$name.json"
+      ruby -rjson -e 'JSON.parse(File.read(ARGV.first)).fetch("examples", []).select { |e| e["status"]=="failed" }.first(40).each { |e| puts [e["file_path"],e["line_number"],Array(e.dig("exception","backtrace")).grep(%r{^\./(app|spec)/}).first(2).join(","),e.dig("exception","message").to_s.gsub(/\s+/," ")[0,420]].join(":") }' "$out/$name.json"
     fi
     grep -A3 -E 'NameError:|An error occurred while loading' "$out/$name.log" | cut -c1-190 | head -20 || true
     if [[ "$name" == rubocop || "$name" == eslint ]]; then
-      grep -E '^== |^[CWFER]:|error ' "$out/$name.log" | cut -c1-165 | head -130 || true
+      grep -E '^== |^[CWFER]:|^ *[0-9]+ files inspected|error ' "$out/$name.log" | cut -c1-165 | head -220 || true
     fi
     grep -E 'Error|Exception|Failure|failed|^FAIL|^Caused by|Timeout|waiting for|^ +at |^ +❯' "$out/$name.log" | cut -c1-150 | head -12 || true
   fi
@@ -69,8 +73,12 @@ case "$1" in
     (export POSTGRES_DATABASE=jrc_rel_sd_r345_preservation_test; failure=0; spec r5 spec/migrations/extend_jrc_nico_helpdesk_delivery_spec.rb; exit "$failure") || failure=1
     spec delegation spec/services/jrc_nico/commercial_delegation_spec.rb
     pattern='jrc_nico|jrc_flow|mochi|nico_readiness' ;;
-  desk) pattern='service_desk' ;;
+  desk)
+    spec desk_adapters spec/services/jrc_migrations/service_desk_adapters_spec.rb
+    pattern='service_desk' ;;
   operations)
+    run crm_database env POSTGRES_DATABASE=gopure_crm_r2_test bundle exec rails db:create
+    spec crm_cycle -r ./scripts/qa/gopure/crm_r2.rb spec/migrations/jrc_crm_commercial_cycle_spec.rb
     run commercial_input ruby scripts/qa/commercial/input_test.rb
     run eager bundle exec rails runner 'Rails.application.eager_load!; abort unless JrcCampaigns::DispatchStepJob < ApplicationJob'
     pattern='jrc_operations|jrc_customers|/crm/|customer_relationships|master_api|jrc_approvals|api_controller_spec|super_admin/accounts_controller|project|jrc_crm|contact_center|automation|inbox_policy|proposal' ;;
@@ -89,7 +97,7 @@ case "$1" in
     exit "$failure" ;;
   *) exit 2 ;;
 esac
-mapfile -t files < <(find spec -type f -name '*_spec.rb' | grep -Ei "$pattern" | grep -Ev '/(jrc_nico/commercial_delegation|migrations/extend_jrc_nico_helpdesk_delivery)_spec.rb$' | sort)
+mapfile -t files < <(find spec -type f -name '*_spec.rb' | grep -Ei "$pattern" | grep -Ev '/(jrc_nico/commercial_delegation|migrations/extend_jrc_nico_helpdesk_delivery|jrc_migrations/service_desk_adapters|migrations/jrc_crm_commercial_cycle)_spec.rb$' | sort)
 (( ${#files[@]} > 0 )) || exit 3
 for ((i=0; i<${#files[@]}; i+=35)); do
   spec "$1-$i" "${files[@]:i:35}"

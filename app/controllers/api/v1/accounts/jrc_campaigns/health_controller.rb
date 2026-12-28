@@ -11,7 +11,7 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
 
   def update
     profile = JrcCampaigns::HealthProfile.create_or_find_by!(account: Current.account)
-    values = params.require(:settings).permit(:monitor, :adaptive, :official, :progressive, *JrcCampaigns::HealthProfile::LIMITS.keys, pause: [])
+    values = params.require(:settings).permit(:monitor, :adaptive, :official, :progressive, *JrcCampaigns::HealthProfile::LIMITS.keys, pause: [], overrides: {})
     profile.configure!(values.to_h)
     show
   rescue ArgumentError, TypeError

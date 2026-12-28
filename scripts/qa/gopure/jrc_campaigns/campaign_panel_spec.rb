@@ -3,6 +3,7 @@ require 'rails_helper'
 RSpec.describe JrcCampaigns::Campaign, type: :request do
   it 'exercises campaign APIs in a rolled back transaction' do
     raise unless Rails.env.test? && ActiveRecord::Base.connection.current_database == 'campaign_recovery_gopure_test'
+
     account = create(:account)
     account.enable_features!('jrc_campaigns')
     user = create(:user, account: account, role: :administrator)
@@ -16,14 +17,16 @@ RSpec.describe JrcCampaigns::Campaign, type: :request do
     binding = create(:agent_bot_inbox, inbox: inbox, agent_bot: bot)
     base = "/api/v1/accounts/#{account.id}/jrc_campaigns/campaigns"
     headers = user.create_new_auth_token
-    STDOUT.sync = true
+    $stdout.sync = true
     puts '@@READY'
     campaign = nil
     while (line = $stdin.gets)
       op, url, arg = JSON.parse(line)
       raise unless %w[get post put patch delete].include?(op)
+
       path = url.sub(%r{^/api/v1/accounts/2/}, "/api/v1/accounts/#{account.id}/")
       raise unless path.start_with?("/api/v1/accounts/#{account.id}/jrc_campaigns")
+
       public_send(op, path, params: arg || {}, headers: headers.dup, as: :json)
       if path == base && op == 'post' && response.status == 201
         campaign = account.jrc_campaigns.find(response.parsed_body['id'])

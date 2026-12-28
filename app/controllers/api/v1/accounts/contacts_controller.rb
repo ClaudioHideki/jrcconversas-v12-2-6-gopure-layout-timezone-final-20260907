@@ -1,5 +1,8 @@
 class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController
   include Sift
+
+  rescue_from ActionController::BadRequest, with: :render_bad_directory_request
+
   sort_on :email, type: :string
   sort_on :name, internal_name: :order_on_name, type: :scope, scope_params: [:direction]
   sort_on :phone_number, type: :string
@@ -155,6 +158,10 @@ class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController
   end
 
   private
+
+  def render_bad_directory_request
+    head :bad_request
+  end
 
   def add_missing_address(field)
     parameter = "#{field}_if_missing"

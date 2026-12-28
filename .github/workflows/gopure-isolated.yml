@@ -75,6 +75,7 @@ jobs:
       - name: Collect files for static checks
         run: |
           mkdir -p tmp
+          git show ee0f608f3:db/schema.rb > tmp/crm_r2.rb
           git diff --name-only --diff-filter=ACMR e89ac9317 HEAD -- '*.rb' '*.rake' ':!db/schema.rb' > tmp/lint-ruby
           git diff --name-only --diff-filter=ACMR e89ac9317 HEAD -- 'app/*.js' 'app/*.vue' > tmp/lint-vue
           test -s tmp/lint-ruby && test -s tmp/lint-vue
@@ -90,6 +91,19 @@ jobs:
           sudo iptables -I OUTPUT -m owner --uid-owner qaonly ! -o lo -j REJECT
           sudo ip6tables -I OUTPUT -m owner --uid-owner qaonly ! -o lo -j REJECT
           sudo -H -u qaonly env -i HOME=/home/qaonly LANG=C.UTF-8 CI=true NODE_OPTIONS=--max-old-space-size=6144 BUNDLE_PATH="$GITHUB_WORKSPACE/vendor/bundle" PLAYWRIGHT_BROWSERS_PATH="$GITHUB_WORKSPACE/tmp/qa-browsers" PATH="$PATH" RAILS_ENV=test NODE_ENV=test FLOW_TEST_REDIS_URL=redis://127.0.0.1:6379/13 NICO_MODE=fixture POSTGRES_HOST=127.0.0.1 POSTGRES_USERNAME=postgres POSTGRES_PASSWORD=campaign-ci-only POSTGRES_DATABASE=campaign_recovery_gopure_test REDIS_URL=redis://127.0.0.1:6379/12 FRONTEND_URL=https://gopure-campaign.example.test SECRET_KEY_BASE=isolated-campaign-test-key-not-for-production BUNDLE_FROZEN=true DISABLE_BOOTSNAP=1 bash scripts/qa/gopure/check.sh "$SUITE"
+      - name: Encrypt synthetic browser evidence
+        if: always() && matrix.suite == 'browser'
+        run: |
+          set -euo pipefail
+          if compgen -G 'tmp/isolated-qa/*.png' > /dev/null; then
+            tar czf - tmp/isolated-qa/*.png | openssl cms -encrypt -aes-256-cbc -binary -stream -outform DER -out "$RUNNER_TEMP/panel.cms" .github/release/qa-recipient.pem
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.suite == 'browser'
+        with:
+          name: encrypted-panel
+          path: ${{ runner.temp }}/panel.cms
+          retention-days: 7
       - name: Synthetic suite exit codes
         if: always()
         run: |

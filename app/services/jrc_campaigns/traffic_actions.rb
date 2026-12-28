@@ -1,6 +1,14 @@
 module JrcCampaigns::TrafficActions
   private
 
+  def missing_media?(error)
+    !@provider_attempted && error.model == 'JrcCampaigns::MediaAsset'
+  end
+
+  def check_traffic(delivery, info)
+    JrcCampaigns::OfferDeadline.decision(campaign, info) || JrcCampaigns::TrafficGate.new(recipient, delivery, info).reserve
+  end
+
   def handle_limit(delivery, action, value)
     @deferred_for_campaign_state = true
     case action

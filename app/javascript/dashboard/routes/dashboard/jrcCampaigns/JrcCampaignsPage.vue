@@ -463,7 +463,7 @@ onMounted(fetchData);
       </div>
 
       <template v-if="activeTab === 'dispatches'">
-        <CampaignHealth />
+        <CampaignHealth :campaigns="campaigns" @action="runAction" />
         <section class="rounded-2xl border border-n-weak bg-n-background p-4">
           <div
             class="grid gap-3 md:grid-cols-2 xl:grid-cols-[220px_1fr_190px_auto_auto]"

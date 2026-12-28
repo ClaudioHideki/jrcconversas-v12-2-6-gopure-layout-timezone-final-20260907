@@ -1,6 +1,20 @@
 {
   "JRC_CAMPAIGNS": {
     "QUALITY": {
+      "ACTIVITY": "Atividade nas 24h anteriores à consulta",
+      "ACTIVE": "Campanhas em andamento",
+      "REPEATED": "Destinatários repetidos",
+      "WITHDRAWALS": "Novos bloqueios na conta",
+      "SENT": "envios",
+      "HOUR": "na última hora",
+      "DELIVERED": "entregas",
+      "READ": "leituras",
+      "REPLIED": "com resposta posterior",
+      "FAILED": "falhas",
+      "CAUTION": "Revise frequência, falhas e campanhas simultâneas. Esses dados não comprovam a causa da mudança.",
+      "OVERRIDES": "Limites específicos",
+      "CUSTOM": "Personalizar limites",
+      "DEFAULTS": "Usar limites da conta",
       "ALERTS": "Alertas recentes por campanha",
       "TIER": "Limite da Meta",
       "ADAPTIVE": "Reduzir o próximo lote conforme a proporção de falhas",

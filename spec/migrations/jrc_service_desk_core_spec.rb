@@ -12,7 +12,10 @@ RSpec.describe 'Service Desk database constraints', type: :model do
     attrs['code'] = "constraint-#{SecureRandom.hex(6)}" if attrs.key?('code')
     attrs['idempotency_key'] = SecureRandom.uuid if attrs.key?('idempotency_key')
     attrs.merge!(overrides.stringify_keys)
-    model.transaction(requires_new: true) { model.insert_all!([attrs]) }
+    # The assertions exercise PostgreSQL constraints independently of model validation.
+    model.transaction(requires_new: true) do
+      model.insert_all!([attrs]) # rubocop:disable Rails/SkipsModelValidations
+    end
   end
 
   it 'runs with PostgreSQL' do
@@ -40,17 +43,20 @@ RSpec.describe 'Service Desk database constraints', type: :model do
   end
 
   it 'rejects a foreign operator even if model validations are bypassed' do
-    expect { raw_clone(JrcServiceDesk::Unit, sd_unit, operator_company_id: sd_foreign_operator.id) }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::Unit, sd_unit, operator_company_id: sd_foreign_operator.id) }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects foreign AccountUser even if validations are bypassed' do
     foreign = create(:account_user, account: sd_foreign_account)
-    expect { raw_clone(JrcServiceDesk::UnitMembership, sd_membership, account_user_id: foreign.id) }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::UnitMembership, sd_membership, account_user_id: foreign.id) }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects foreign Account on a ticket at the FK layer' do
     record = sd_ticket
-    expect { raw_clone(JrcServiceDesk::Ticket, record, account_id: sd_foreign_account.id) }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::Ticket, record, account_id: sd_foreign_account.id) }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects a null ticket unit at the database layer' do
@@ -61,36 +67,42 @@ RSpec.describe 'Service Desk database constraints', type: :model do
   it 'rejects a requester from another Account at the database layer' do
     record = sd_ticket
     foreign = create(:contact, account: sd_foreign_account)
-    expect { raw_clone(JrcServiceDesk::Ticket, record, requester_id: foreign.id) }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::Ticket, record, requester_id: foreign.id) }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects assignee membership from another unit even in the same Account' do
     record = sd_ticket
     target = create(:jrc_sd_membership, unit: sd_other_unit)
-    expect { raw_clone(JrcServiceDesk::Ticket, record, assignee_membership_id: target.id) }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::Ticket, record, assignee_membership_id: target.id) }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects a native Team from another Account at the database layer' do
     record = sd_ticket
     foreign = create(:team, account: sd_foreign_account)
-    expect { raw_clone(JrcServiceDesk::Ticket, record, team_id: foreign.id) }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::Ticket, record, team_id: foreign.id) }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects a status from another unit even if validations are bypassed' do
     record = sd_ticket
     other = create(:jrc_sd_status, unit: sd_other_unit)
-    expect { raw_clone(JrcServiceDesk::Ticket, record, status_id: other.id) }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::Ticket, record, status_id: other.id) }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects event/ticket mismatch at the database layer' do
     record = create(:jrc_sd_event, ticket: sd_ticket)
     foreign = create(:jrc_sd_ticket, unit: sd_foreign_unit)
-    expect { raw_clone(JrcServiceDesk::TicketEvent, record, ticket_id: foreign.id) }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::TicketEvent, record, ticket_id: foreign.id) }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects a public note independently of model validation' do
     record = create(:jrc_sd_note, ticket: sd_ticket)
-    expect { raw_clone(JrcServiceDesk::TicketNote, record, visibility: 'public') }.to raise_error(ActiveRecord::StatementInvalid, /jrc_sd_note_visibility/)
+    expect { raw_clone(JrcServiceDesk::TicketNote, record, visibility: 'public') }
+      .to raise_error(ActiveRecord::StatementInvalid, /jrc_sd_note_visibility/)
   end
 
   it 'rejects duplicate initial active statuses in a unit' do
@@ -99,7 +111,8 @@ RSpec.describe 'Service Desk database constraints', type: :model do
   end
 
   it 'rejects duplicate memberships independently of validation' do
-    expect { raw_clone(JrcServiceDesk::UnitMembership, sd_membership) }.to raise_error(ActiveRecord::RecordNotUnique)
+    expect { raw_clone(JrcServiceDesk::UnitMembership, sd_membership) }
+      .to raise_error(ActiveRecord::RecordNotUnique)
   end
 
   it 'rejects a milestone referencing another ticket snapshot in the same unit' do
@@ -107,7 +120,8 @@ RSpec.describe 'Service Desk database constraints', type: :model do
     two = sd_ticket
     snapshot = create(:jrc_sd_snapshot, ticket: one)
     milestone = create(:jrc_sd_milestone, sla_snapshot: snapshot)
-    expect { raw_clone(JrcServiceDesk::SlaMilestone, milestone, ticket_id: two.id, kind: 'resolution') }.to raise_error(ActiveRecord::InvalidForeignKey)
+    expect { raw_clone(JrcServiceDesk::SlaMilestone, milestone, ticket_id: two.id, kind: 'resolution') }
+      .to raise_error(ActiveRecord::InvalidForeignKey)
   end
 
   it 'rejects a deadline without calculation provenance at the database layer' do

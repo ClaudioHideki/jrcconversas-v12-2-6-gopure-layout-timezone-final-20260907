@@ -29,7 +29,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
 
     OPERATIONAL_TABLES.each do |table|
       next unless table_exists?(table)
-      add_reference table, :business_unit, foreign_key: { to_table: :jrc_crm_business_units }, index: true unless column_exists?(table, :business_unit_id)
+      next if !reverting? && column_exists?(table, :business_unit_id)
+
+      add_reference table, :business_unit, foreign_key: { to_table: :jrc_crm_business_units }, index: true
     end
 
     # Direct sales are valid when the business unit allows them.
@@ -122,7 +124,9 @@ class RefactorJrcCrmGeneralArchitecture < ActiveRecord::Migration[7.1]
       t.jsonb :rules, null: false, default: []
       t.timestamps
     end
-    add_reference :jrc_crm_sales_commissions, :commission_program, foreign_key: { to_table: :jrc_crm_commission_programs }, index: true unless column_exists?(:jrc_crm_sales_commissions, :commission_program_id)
+    if reverting? || !column_exists?(:jrc_crm_sales_commissions, :commission_program_id)
+      add_reference :jrc_crm_sales_commissions, :commission_program, foreign_key: { to_table: :jrc_crm_commission_programs }, index: true
+    end
 
     change_table :jrc_crm_sales_goals, bulk: true do |t|
       t.string :scope_kind, null: false, default: 'user' unless column_exists?(:jrc_crm_sales_goals, :scope_kind)

@@ -36,7 +36,11 @@ class JrcCampaigns::ScheduleRisk
 
       campaign.steps.where(kind: 'template').find_each do |step|
         config = step.attributes.merge(step.inbox_overrides.to_h[inbox.id.to_s].to_h)
-        states = @profile.readings(inbox, name: config['template_name'], lang_code: config['template_language'])
+        info = { name: config['template_name'], lang_code: config['template_language'] }
+        problem = JrcCampaigns::QualityPolicy.new(@profile, inbox, info).reason
+        return problem if problem
+
+        states = @profile.readings(inbox, info)
         return "Risco no agendamento: qualidade #{states.join(' / ')}." unless states.all?('GREEN')
       end
     end

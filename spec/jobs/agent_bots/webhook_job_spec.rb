@@ -1,6 +1,9 @@
 require 'rails_helper'
 
 RSpec.describe AgentBots::WebhookJob do
+  # External delivery checks require committed fixtures. The provider is stubbed below.
+  self.use_transactional_tests = false
+
   include ActiveJob::TestHelper
 
   subject(:job) { described_class.perform_later(url, payload, webhook_type, **provenance) }

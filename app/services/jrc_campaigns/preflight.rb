@@ -9,6 +9,7 @@ class JrcCampaigns::Preflight
     @campaign.ensure_approved!
     check_window
     JrcCampaigns::MediaGuard.check!(@campaign)
+    JrcCampaigns::QualityPolicy.check!(@campaign)
     verify_catalog
     return true unless workers
     return true if low_worker?

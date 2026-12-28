@@ -15,7 +15,8 @@ class JrcCampaigns::TrafficGate
     return unless @profile
 
     @profile.with_lock do
-      @rules = @profile.settings
+      @rules = @profile.rules_for(@recipient.inbox)
+      @policy = JrcCampaigns::QualityPolicy.new(@profile, @recipient.inbox, @info)
       @now = Time.current
       decision = evaluate
       @delivery.update!(metadata: @delivery.metadata.merge('reserved_at' => @now.to_i)) if decision.nil? && capacity_control?
@@ -26,18 +27,33 @@ class JrcCampaigns::TrafficGate
   private
 
   def capacity_control?
-    @rules['official'] || @rules.values_at('portfolio', 'batch', *WINDOWS.keys).any? { |value| value.to_i.positive? }
+    @rules['official'] || @rules.values_at('portfolio', 'batch', 'spacing', 'rest_hours', *WINDOWS.keys).any? { |value| value.to_i.positive? }
   end
 
   def evaluate
-    protection || frequency || rest || portfolio || batch
+    protection || frequency || rest || portfolio || spacing || batch
   end
 
   def protection
-    return if @rules['pause'].blank?
+    reason = @policy.reason
+    [:pause, reason] if reason
+  end
 
-    flagged = @profile.readings(@recipient.inbox, @info) & @rules['pause']
-    [:pause, "Proteção de qualidade WhatsApp: #{flagged.join(', ')}"] if flagged.any?
+  def spacing
+    seconds = @rules['spacing'].to_i
+    return unless seconds.positive?
+
+    seconds = adjusted(seconds, :up)
+    scope = recent.where(inbox_id: @recipient.inbox_id)
+    latest = scope.maximum(Arel.sql("GREATEST(sent_at, to_timestamp((metadata->>'reserved_at')::bigint))"))
+    [:wait, latest + seconds.seconds + 1.second] if latest && latest > @now - seconds.seconds
+  end
+
+  def adjusted(value, direction)
+    return value unless @policy.caution?
+
+    reduction = @rules['reduction'].to_i / 100.0
+    direction == :up ? (value * (1 + reduction)).ceil : [(value * (1 - reduction)).floor, 1].max
   end
 
   def contacts
@@ -55,6 +71,15 @@ class JrcCampaigns::TrafficGate
   end
 
   def frequency
+    hours = @rules['rest_hours'].to_i
+    if hours.positive? && recent(hours / 24.0).where(recipient: contacts.where(phone_number: forms)).exists?
+      return [:skip, "Intervalo mínimo de #{hours}h entre ofertas."]
+    end
+
+    window_limit
+  end
+
+  def window_limit
     WINDOWS.each do |field, days|
       limit = @rules[field].to_i
       next unless limit.positive?
@@ -161,14 +186,24 @@ class JrcCampaigns::TrafficGate
     limit = @rules['batch'].to_i
     return unless limit.positive?
 
+    limit = ramp_limit(limit) if @rules['adaptive']
+    limit = adjusted(limit, :down)
     risk = evaluate_batch(limit)
     return risk if risk
 
     batch_delay(@batch_limit || limit)
   end
 
+  def ramp_limit(limit)
+    initial = @rules['initial'].to_i
+    return limit unless initial.positive?
+
+    delivered = batch_history.where(status: %w[delivered read]).count
+    [limit, initial + (delivered * @rules['growth'].to_i / 100)].min
+  end
+
   def batch_delay(limit)
-    interval = @rules.fetch('interval').minutes
+    interval = adjusted(@rules.fetch('interval').minutes.to_i, :up).seconds + @rules['observe'].to_i.seconds
     times = recent.where(recipient: @campaign.recipients).pluck(:sent_at, Arel.sql("metadata->>'reserved_at'"))
     times = times.map { |sent, reserved| sent || Time.zone.at(reserved.to_i) }.select { |at| at > @now - interval }.sort
     [:wait, times[-limit] + interval + 1.second] if times.size >= limit

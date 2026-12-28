@@ -15,6 +15,7 @@ RSpec.describe 'Contacts API', type: :request do
 
   describe 'native contact directory views' do
     let(:admin) { create(:user, account: account, role: :administrator) }
+
     before { account.enable_features!('jrc_customer_master') }
 
     it 'requires Customer Master permission for enhanced views but preserves native people access' do
@@ -42,20 +43,21 @@ RSpec.describe 'Contacts API', type: :request do
       second = create(:contact, :with_email, account: account, name: 'Directory Bob')
       second.contact_points.create!(account: account, kind: 'email', value: first.email)
       create(:contact, :with_email, account: account, name: 'Directory Unique')
-      get "/api/v1/accounts/#{account.id}/contacts/search", params: { directory_view: 'duplicates', q: 'Directory Alice' },
+      get "/api/v1/accounts/#{account.id}/contacts/search",
+          params: { directory_view: 'duplicates', q: 'Directory Alice' },
           headers: admin.create_new_auth_token
       expect(response).to have_http_status(:success)
       expect(response.parsed_body['payload'].pluck('id')).to eq([first.id])
-      post "/api/v1/accounts/#{account.id}/contacts/filter?directory_view=duplicates", headers: admin.create_new_auth_token,
+      post "/api/v1/accounts/#{account.id}/contacts/filter?directory_view=duplicates",
+           headers: admin.create_new_auth_token,
            params: { payload: [{ attribute_key: 'name', filter_operator: 'contains', values: ['Directory'], query_operator: nil }] }, as: :json
       expect(response).to have_http_status(:success)
       expect(response.parsed_body['meta']['count']).to eq(2)
-      expect(response.parsed_body['payload'].pluck('id')).to match_array([first.id, second.id])
+      expect(response.parsed_body['payload'].pluck('id')).to contain_exactly(first.id, second.id)
     end
 
     it 'rejects unsupported views and cross-account directory requests' do
-      get "/api/v1/accounts/#{account.id}/contacts", params: { directory_view: 'invalid' }, headers: admin.create_new_auth_token,
-          env: { 'action_dispatch.show_exceptions' => :rescuable }
+      get "/api/v1/accounts/#{account.id}/contacts", params: { directory_view: 'invalid' }, headers: admin.create_new_auth_token
       expect(response).to have_http_status(:bad_request)
       foreign = create(:account)
       foreign.enable_features!('jrc_customer_master')

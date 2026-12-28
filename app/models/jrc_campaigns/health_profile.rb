@@ -2,7 +2,8 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
   self.table_name = 'jrc_campaign_health_profiles'
   belongs_to :account
   LIMITS = { 'portfolio' => 1_000_000, 'batch' => 10_000, 'interval' => 1440, 'frequency' => 50,
-             'weekly' => 350, 'monthly' => 1500, 'failure_percent' => 100 }.freeze
+             'spacing' => 3600, 'rest_hours' => 720, 'initial' => 10_000, 'reduction' => 99,
+             'observe' => 3600, 'growth' => 100, 'weekly' => 350, 'monthly' => 1500, 'failure_percent' => 100 }.freeze
   COLORS = %w[GREEN YELLOW RED UNKNOWN].freeze
 
   def limits_for(values)
@@ -17,7 +18,29 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
 
     raise ArgumentError if limits['failure_percent'].positive? && limits['batch'].zero?
 
+    raise ArgumentError if limits['initial'] > limits['batch']
+
     limits
+  end
+
+  def rules_for(inbox)
+    raise ArgumentError unless inbox.account_id == account_id
+
+    settings.merge(settings.dig('overrides', inbox.id.to_s) || {})
+  end
+
+  def overrides(values)
+    overrides = values.fetch('overrides', {})
+    raise ArgumentError unless overrides.is_a?(Hash)
+
+    overrides.transform_values do |override|
+      raise ArgumentError unless override.is_a?(Hash) && (override.keys - LIMITS.keys).empty?
+
+      limits_for(values.merge(override)).slice(*override.keys)
+    end.tap do |rules|
+      ids = account.inboxes.where(channel_type: 'Channel::Whatsapp').ids.map(&:to_s)
+      raise ArgumentError if (rules.keys - ids).any?
+    end
   end
 
   def configure!(values)
@@ -29,7 +52,8 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
 
     with_lock do
       flags = %w[adaptive progressive official monitor].index_with { |key| values[key] == true }
-      update!(settings: settings.slice('notices').merge(limits, flags, 'pause' => colors))
+      data = settings.slice('notices').merge(limits, flags, 'pause' => colors, 'overrides' => overrides(values))
+      update!(settings: data)
     end
   end
 
@@ -48,14 +72,26 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
   end
 
   def with_notices(key, sample, previous)
-    return settings if sample.except('at') == previous.to_h.except('at')
+    return settings unless alertable?(sample, previous)
 
-    issues = sample.fetch('templates', {}).reject { |_, color| color == 'GREEN' }
-    missing = settings['official'] && !JrcCampaigns::TrafficGate::TIERS.key?(sample['tier'])
-    return settings if !missing && !sample['error'] && sample['number'] == 'GREEN' && issues.empty?
-
-    notice = notice_details(key, sample, issues.size, missing)
+    notice = notice_details(key, sample, issues(sample).size, tier_missing?(sample))
     settings.merge('notices' => [notice, *settings['notices']].first(100))
+  end
+
+  def tier_missing?(sample)
+    settings['official'] && !JrcCampaigns::TrafficGate::TIERS.key?(sample['tier'])
+  end
+
+  def issues(sample)
+    sample.fetch('templates', {}).reject do |name, color|
+      color == 'GREEN' && sample.dig('details', name, 'status') == 'APPROVED'
+    end
+  end
+
+  def alertable?(sample, previous)
+    return false if sample.except('at', 'activity') == previous.to_h.except('at', 'activity')
+
+    tier_missing?(sample) || sample['error'] || sample['number'] != 'GREEN' || sample['status'] != 'CONNECTED' || issues(sample).any?
   end
 
   def notice_details(key, sample, count, missing)
@@ -80,7 +116,9 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
   end
 
   def fresh?(sample, inbox)
-    return false unless sample && !sample['error'] && sample['at'].to_i.between?(30.minutes.ago.to_i, Time.current.to_i)
+    return false unless sample && !sample['error'] && sample['phone_id'].present?
+    return false unless sample['phone_id'] == inbox.channel.provider_config['phone_number_id']
+    return false unless sample['at'] && sample['at'].to_i.between?(30.minutes.ago.to_i, Time.current.to_i)
 
     sample['waba'].present? && sample['waba'] == inbox.channel.provider_config['business_account_id']
   end
@@ -88,7 +126,6 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
   def readings(inbox, info)
     sample = samples.dig(inbox.id.to_s, 0)
     return ['UNKNOWN'] unless fresh?(sample, inbox)
-    return ['UNKNOWN'] unless sample['phone_id'].present? && sample['phone_id'] == inbox.channel.provider_config['phone_number_id']
 
     [sample['number'], sample['templates'].fetch([info[:name], info[:lang_code]].join('/'), 'UNKNOWN')]
   end

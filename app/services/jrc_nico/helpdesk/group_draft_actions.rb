@@ -79,13 +79,23 @@ class JrcNico::Helpdesk::GroupDraftActions
     expected = @native.cohort.entries.map { |entry| [entry.fetch('name'), entry.fetch('phone'), nil, nil, entry.except('name', 'phone')] }
     link = row.campaign_inboxes.find_by!(inbox_id: @native.inbox.id)
     valid = row.status == 'draft' && row.trigger_type == 'manual' && row.audience_type == 'sanitized_list' && row.inbox_id.nil? &&
-      row.metadata == { 'nico_helpdesk' => draft_origin } && row.name == @command.arguments.fetch('name') &&
+      valid_origin?(row) && row.name == @command.arguments.fetch('name') &&
       row.delivery_channel == 'whatsapp' && row.created_by_id == @context.member.user_id &&
       list.created_by_id == @context.member.user_id && actual == expected &&
       !link.enabled? && row.campaign_inboxes.count == 1 && row.approved_at.nil? && row.approved_by_id.nil?
     raise Pundit::NotAuthorizedError unless valid
 
     row
+  end
+
+  def valid_origin?(row)
+    # The record digest also covers the exact baseline stored at creation.
+    expected = { 'nico_helpdesk' => draft_origin }
+    return true if row.metadata == expected
+
+    entries = JrcCampaigns::AudienceResolver.new(row).entries
+    baseline = JrcCampaigns::AudienceConfirmation.rows_for(entries, row.delivery_channel)
+    row.metadata == expected.merge('audience_baseline' => baseline)
   end
 
   def knowledge_result

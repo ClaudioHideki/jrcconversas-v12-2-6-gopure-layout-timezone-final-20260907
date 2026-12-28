@@ -9,7 +9,7 @@ class AutoAssignment::AgentAssignmentService
   end
 
   def perform
-    conversation.account.with_lock do
+    Account.find(conversation.account_id).with_lock do
       new_assignee = find_assignee
       conversation.update(assignee: new_assignee) if new_assignee
     end

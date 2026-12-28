@@ -1,4 +1,6 @@
 class JrcCampaigns::QualityMonitor
+  class QueryError < StandardError; end
+
   def initialize(profile)
     @profile = profile
     @account = profile.account
@@ -11,6 +13,7 @@ class JrcCampaigns::QualityMonitor
 
       @config = inbox.channel.provider_config
       sample = snapshot
+      sample['activity'] = JrcCampaigns::QualityActivity.new(inbox).summary
       previous = @profile.record!(inbox, sample)
       notify_change(sample, previous)
     end
@@ -30,15 +33,18 @@ class JrcCampaigns::QualityMonitor
   private
 
   def snapshot
-    result = { 'at' => Time.current.to_i, 'phone_id' => @config['phone_number_id'], 'templates' => {}, 'number' => 'UNKNOWN' }
-    result['number'] = color(read(result['phone_id'], '', fields: 'quality_rating')['quality_rating'])
+    result = { 'at' => Time.current.to_i, 'phone_id' => @config['phone_number_id'], 'templates' => {}, 'details' => {}, 'number' => 'UNKNOWN' }
+    phone = read(result['phone_id'], '', fields: 'quality_rating,status')
+    result['number'] = color(phone['quality_rating'])
+    result['status'] = phone['status'].presence || 'UNKNOWN'
     templates(result)
     result['waba'] = @config['business_account_id']
     result['tier'] = official_tier
     result
   rescue StandardError => e
     Rails.logger.warn("WhatsApp quality account=#{@account.id} error=#{e.class}")
-    result.merge('error' => true)
+    reason = e.is_a?(QueryError) ? e.message : 'Consulta incompleta. Verifique a conexão com a Meta.'
+    result.merge('error' => true, 'reason' => reason, 'number' => 'UNKNOWN', 'templates' => {}, 'details' => {})
   end
 
   def official_tier
@@ -51,19 +57,21 @@ class JrcCampaigns::QualityMonitor
   def templates(result)
     cursor = nil
     50.times do
-      params = { fields: 'name,language,quality_score,status', limit: 100, after: cursor }.compact
+      params = { fields: 'name,language,quality_score,status,category', limit: 100, after: cursor }.compact
       page = read(@config['business_account_id'], '/message_templates', params)
-      page.fetch('data').each do |row|
-        next unless row['status'] == 'APPROVED'
-
-        score = row['quality_score']
-        result['templates'][[row.fetch('name'), row.fetch('language')].join('/')] = color(score.is_a?(Hash) ? score['score'] : score)
-      end
+      page.fetch('data').each { |row| store_template(result, row) }
       return unless page.dig('paging', 'next')
 
       cursor = page.dig('paging', 'cursors', 'after').presence || raise(ArgumentError)
     end
     raise ArgumentError
+  end
+
+  def store_template(result, row)
+    key = [row.fetch('name'), row.fetch('language')].join('/')
+    score = row['quality_score']
+    result['templates'][key] = color(score.is_a?(Hash) ? score['score'] : score)
+    result['details'][key] = row.slice('category', 'status')
   end
 
   def read(id, suffix, params)
@@ -72,9 +80,17 @@ class JrcCampaigns::QualityMonitor
     url = "#{Whatsapp::CloudApiEndpoint.base_url}/#{Whatsapp::GraphApiVersion.current}/#{id}#{suffix}"
     response = HTTParty.get(url, query: params, timeout: 8, follow_redirects: false,
                                  headers: { 'Authorization' => "Bearer #{@config.fetch('api_key')}" })
-    raise ArgumentError unless response.code == 200
+    raise QueryError, error_reason(response) unless response.code == 200
 
     response.parsed_response
+  end
+
+  def error_reason(response)
+    code = response.parsed_response.dig('error', 'code')
+    return 'Token inválido ou expirado.' if response.code == 401 || code == 190
+    return 'Permissão insuficiente.' if response.code == 403 || [10, 200].include?(code)
+
+    "Falha na consulta à Meta (HTTP #{response.code})."
   end
 
   def color(value)
@@ -82,10 +98,6 @@ class JrcCampaigns::QualityMonitor
   end
 
   def notify_change(sample, previous)
-    return if previous.to_h.except('at') == sample.except('at')
-    missing = @profile.settings['official'] && !JrcCampaigns::TrafficGate::TIERS.key?(sample['tier'])
-    return if !missing && !sample['error'] && sample['number'] == 'GREEN' && sample['templates'].values.all?('GREEN')
-
-    @alert = true
+    @alert = true if @profile.alertable?(sample, previous)
   end
 end

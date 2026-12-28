@@ -1,15 +1,17 @@
 require 'rails_helper'
 
-RSpec.describe 'NICO commercial delegation' do
+RSpec.describe JrcNico::Delegation, 'commercial delegation' do
   let(:account) { create(:account, custom_attributes: { 'nico_enabled' => true, 'nico_customer_delegation_enabled' => true }) }
   let(:user) { create(:user, account: account, role: :administrator) }
   let(:conversation) { create(:conversation, account: account) }
   let(:operator) { JrcNico::OperatorSession.new(account: account, user: user) }
   let(:delegation) { JrcNico::Delegation.find_by!(conversation: conversation) }
   let(:notice) do
-    JrcNico::Notice.publish!(account: account, user: user, conversation: conversation, event_key: SecureRandom.uuid,
+    JrcNico::Notice.publish!(
+      account: account, user: user, conversation: conversation, event_key: SecureRandom.uuid,
       kind: 'action', request: 'Cadastre os dados e marque a reunião', body: 'Pedido do cliente',
-      metadata: { delegation_id: delegation.id, delegation_version: delegation.version })
+      metadata: { delegation_id: delegation.id, delegation_version: delegation.version }
+    )
   end
 
   around do |example|
@@ -26,8 +28,10 @@ RSpec.describe 'NICO commercial delegation' do
 
   def delegate(actions)
     with_modified_env NICO_MODE: 'provider' do
-      JrcNico::DelegationService.new(operator.access).start('conversation_ids' => [conversation.display_id],
-        'objective' => 'Atender comercialmente', 'allowed_actions' => actions)
+      JrcNico::DelegationService.new(operator.access).start(
+        'conversation_ids' => [conversation.display_id],
+        'objective' => 'Atender comercialmente', 'allowed_actions' => actions
+      )
     end
   end
 
@@ -45,7 +49,8 @@ RSpec.describe 'NICO commercial delegation' do
     expect(conversation.contact.reload.email).to eq('atendimento@example.test')
     lead_command = plan('create_lead', conversation_id: conversation.display_id, notes: 'Cliente quer uma demonstração')
     expect(lead_command.status).to eq('succeeded')
-    meeting = plan('create_activity', lead_id: lead_command.result.dig('record', 'id'), activity_type: 'meeting', title: 'Demonstração', due_at: 2.days.from_now.iso8601)
+    meeting = plan('create_activity', lead_id: lead_command.result.dig('record', 'id'),
+                                      activity_type: 'meeting', title: 'Demonstração', due_at: 2.days.from_now.iso8601)
     expect(meeting.status).to eq('succeeded')
     expect(account.jrc_crm_activities.sole.lead.contact_id).to eq(conversation.contact_id)
   end
@@ -60,9 +65,11 @@ RSpec.describe 'NICO commercial delegation' do
   it 'prepares the conversation proposal on the server and leaves sending for operator review' do
     delegate(['proposals'])
     pipeline = JrcCrm::DefaultPipelineService.new(account).perform
-    product = create(:jrc_crm_product, account: account, unit_price_cents: 18000)
-    deal_command = plan('create_deal', title: 'Telefonia empresarial', pipeline_id: pipeline.id,
-      stage_id: pipeline.stages.first.id, contact_id: conversation.contact_id)
+    product = create(:jrc_crm_product, account: account, unit_price_cents: 18_000)
+    deal_command = plan(
+      'create_deal', title: 'Telefonia empresarial', pipeline_id: pipeline.id,
+      stage_id: pipeline.stages.first.id, contact_id: conversation.contact_id
+    )
     expect(deal_command.status).to eq('succeeded')
     proposal_command = plan('create_proposal', deal_id: deal_command.result.dig('record', 'id'))
     expect(proposal_command.status).to eq('succeeded')
@@ -70,7 +77,7 @@ RSpec.describe 'NICO commercial delegation' do
     item_command = plan('add_proposal_item', proposal_id: proposal_id, product_id: product.id, quantity: 3)
     expect(item_command.status).to eq('succeeded')
     proposal = JrcCrm::Proposal.find(proposal_id)
-    expect(proposal.proposal_items.sole.total_cents).to eq(54000)
+    expect(proposal.proposal_items.sole.total_cents).to eq(54_000)
     expect(proposal.status).to eq('draft')
     expect(plan('send_proposal', proposal_id: proposal_id, channel: 'auto').status).to eq('awaiting_confirmation')
     expect(proposal.reload.sent_at).to be_nil
@@ -133,8 +140,11 @@ RSpec.describe 'NICO commercial delegation' do
     old_notice = notice
     JrcNico::DelegationService.stop(conversation, reason: 'human_takeover', user: user)
     delegate(['contacts'])
-    command = operator.session.commands.create!(source_notice: old_notice, request_id: SecureRandom.uuid,
-      message: old_notice.request, tool: 'update_contact', arguments: { contact_id: conversation.contact_id, name: 'Não autorizado' }, status: 'awaiting_confirmation')
+    command = operator.session.commands.create!(
+      source_notice: old_notice, request_id: SecureRandom.uuid,
+      message: old_notice.request, tool: 'update_contact',
+      arguments: { contact_id: conversation.contact_id, name: 'Não autorizado' }, status: 'awaiting_confirmation'
+    )
     expect(JrcNico::DelegatedActions.permitted?(delegation.reload, command, operator.access)).to be(false)
     expect { operator.execute(command, delegation: delegation) }.to raise_error(Pundit::NotAuthorizedError)
     expect(conversation.contact.reload.name).not_to eq('Não autorizado')
