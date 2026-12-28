@@ -59,6 +59,7 @@ describe('WhatsApp health', () => {
       api.health.mockResolvedValue({
         data: {
           settings: { monitor: true },
+          inboxes: { 1: 'Synthetic' },
           samples: { 1: history },
           catalog: {
             1: { number: { color: 'YELLOW', status: 'CONNECTED' }, models: {} },
