@@ -176,7 +176,7 @@ const isVisibleInQueue = chat => {
   const agent =
     chat.meta?.assignee_type === 'AgentBot'
       ? chat.assignee_id
-      : chat.meta?.assignee?.id ?? chat.assignee_id;
+      : (chat.meta?.assignee?.id ?? chat.assignee_id);
   if (assigneeFilter.value === ASSIGNEE_FILTERS.UNASSIGNED) return !agent;
   return (
     assigneeFilter.value === ASSIGNEE_FILTERS.ALL ||
