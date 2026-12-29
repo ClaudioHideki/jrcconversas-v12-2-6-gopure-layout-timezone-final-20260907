@@ -3,6 +3,11 @@ run-name: GHCR verified / ${{ inputs.publish && 'publish' || 'candidate' }} / ${
 on:
   workflow_dispatch:
     inputs:
+      envelope:
+        type: string
+        required: false
+        default: ""
+        description: Ephemeral recipient ciphertext only
       publish:
         type: boolean
         description: Publicar no GHCR após validação
@@ -30,7 +35,109 @@ env:
   TRIGGERED_BY: ${{ github.triggering_actor }}
 
 jobs:
+  relay:
+    if: github.ref == 'refs/heads/codex/gopure-promote-082a1a75e' && github.actor_id == '286651795' && github.triggering_actor == 'ClaudioHideki' && !inputs.publish && inputs.envelope != '' && inputs.image_tag == 'gopure-consolidada-082a1a75e'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Accept only wrapped material for this ephemeral recipient
+        env:
+          WRAPPED: ${{ inputs.envelope }}
+        run: |
+          set -euo pipefail
+          [[ "$WRAPPED" =~ ^[0-9]{10,14}:[A-Za-z0-9+/]{512}$ ]]
+          printf '%s' "${WRAPPED#*:}" | base64 -d > "$RUNNER_TEMP/wrapped"
+          echo "DEST=${WRAPPED%%:*}" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wrapped-${{ env.DEST }}
+          path: ${{ runner.temp }}/wrapped
+          retention-days: 1
+  promote:
+    if: github.ref == 'refs/heads/codex/gopure-promote-082a1a75e' && github.repository == 'ClaudioHideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907' && github.actor_id == '286651795' && github.triggering_actor == 'ClaudioHideki' && inputs.publish && inputs.image_tag == 'gopure-consolidada-082a1a75e' && inputs.component == 'app' && inputs.envelope == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      SOURCE: 082a1a75e6ee9d7352e64403ba069220e902201a
+      PACKAGE: ghcr.io/claudiohideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Verify exact CI, package and retained archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          R="repos/$GITHUB_REPOSITORY"
+          gh api "$R/actions/runs/52431978704" | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .conclusion=="success" and .head_branch=="codex/gopure-consolidada-final-20261228" and .path==".github/workflows/gopure-isolated.yml" and .actor.id==286651795'
+          gh api "$R/actions/runs/52431978704/jobs" | jq -e --arg sha "$SOURCE" '(.jobs|length)==10 and all(.jobs[]; .head_sha==$sha and .conclusion=="success" and .status=="completed") and ([.jobs[].name]|sort)==(["candidate","validate (browser)","validate (campaigns)","validate (channels)","validate (conversations)","validate (desk)","validate (frontend)","validate (nico)","validate (operations)","validate (storage)"]|sort)'
+          gh api "$R/actions/artifacts/18108732516" | jq -e --arg sha "$SOURCE" '.workflow_run.id==52431978704 and .name==("sealed-"+$sha) and .expired==false'
+          node --input-type=module -e "import {unused} from './.github/release/registry.mjs';await unused(process.env.TAG)"
+          cd "$RUNNER_TEMP"
+          gh api "$R/actions/artifacts/18108732516/zip" > sealed.zip
+          echo "662e2323e963626858938cb57a0e251888e7b48a96358d4d3ac66929270205dc  sealed.zip" | sha256sum -c -
+          unzip -p sealed.zip image.cms > image.cms
+          echo "07d85391ba02a4dc6f3e631b6ece9f5e0d56f0281b0434859535eaa74b12cbbd  image.cms" | sha256sum -c -
+          umask 077
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out one-use.pem 2>/dev/null
+          openssl pkey -in one-use.pem -pubout -out public.pem
+          head -c 2048 image.cms > header.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recipient-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/public.pem
+            ${{ runner.temp }}/header.bin
+          retention-days: 1
+      - name: Wait for Windows owner to authorize this envelope
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          R="repos/$GITHUB_REPOSITORY"
+          for attempt in {1..100}; do
+            id=$(gh api "$R/actions/artifacts?name=wrapped-$GITHUB_RUN_ID" --jq '.artifacts[0].id // empty')
+            if [[ -n "$id" ]]; then break; fi
+            sleep 15
+          done
+          test -n "$id"
+          rid=$(gh api "$R/actions/artifacts/$id" --jq '.workflow_run.id')
+          gh api "$R/actions/runs/$rid" | jq -e --arg sha "$GITHUB_SHA" '.head_sha==$sha and .actor.id==286651795 and .event=="workflow_dispatch" and .path==".github/workflows/publish-ghcr.yml"'
+          gh api "$R/actions/artifacts/$id/zip" | funzip > wrapped
+          test "$(stat -c %s wrapped)" = 384
+          # Recipient transport only. Preserve the original encrypted payload.
+          openssl asn1parse -inform DER -in header.bin -i 2>/dev/null | awk '/l= *384 +prim: +OCTET STRING/ {split($1,a,":"); print a[1]+4}' > positions || true
+          test "$(wc -l < positions)" = 2
+          while read -r pos; do
+            dd if=wrapped of=image.cms bs=1 seek="$pos" conv=notrunc status=none
+          done < positions
+          openssl cms -decrypt -binary -inform DER -in image.cms -inkey one-use.pem -out image.tar.gz
+          echo "ac02b7ce99a61ede6f5b4c4571a08f5110e3610ba57725762d53ff8dd0e25c83  image.tar.gz" | sha256sum -c -
+          docker load -i image.tar.gz
+      - name: Verify Docker identity, publish one immutable reference and check registry
+        run: |
+          set -euo pipefail
+          ref="$PACKAGE:$TAG"
+          image="gopure:candidate-$SOURCE"
+          expected=sha256:a08f9bf8fb42853480c0b1979c9e6dcc0581b973ab8b27642d5185ff0501d805
+          docker image inspect "$image" | jq -e --arg sha "$SOURCE" --arg id "$expected" '.[0] | .Id==$id and .Os=="linux" and .Architecture=="amd64" and .Config.Labels["org.opencontainers.image.revision"]==$sha'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52431978704" --jq .conclusion)" = success
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$image" "$ref"
+          node --input-type=module -e "import {unused} from './.github/release/registry.mjs';await unused(process.env.TAG)"
+          docker push "$ref" | tee "$RUNNER_TEMP/push.txt"
+          digest=$(grep -oE 'digest: sha256:[0-9a-f]{64}' "$RUNNER_TEMP/push.txt" | cut -d' ' -f2)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/manifest"
+          echo "${digest#sha256:}  $RUNNER_TEMP/manifest" | sha256sum -c -
+          jq -e --arg id "$expected" '.config.digest==$id' "$RUNNER_TEMP/manifest"
+          echo "Verified $ref@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
   plan:
+    if: github.ref != 'refs/heads/codex/gopure-promote-082a1a75e'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.check.outputs.matrix }}
