@@ -30,7 +30,110 @@ env:
   TRIGGERED_BY: ${{ github.triggering_actor }}
 
 jobs:
+  promote:
+    if: github.ref == 'refs/heads/codex/gopure-promote-cdfc232b3' && github.repository == 'ClaudioHideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907' && github.actor_id == '286651795' && github.triggering_actor == 'ClaudioHideki' && inputs.publish && inputs.image_tag == 'gopure-consolidada-cdfc232b3' && inputs.component == 'app'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      SOURCE: cdfc232b30e0dfad1a1d0b3e483a2a0a6ebcb6c1
+      PACKAGE: ghcr.io/claudiohideki/jrcconversas-v12-2-6-gopure-layout-timezone-final-20260907
+      IMAGE: gopure:candidate-cdfc232b30e0dfad1a1d0b3e483a2a0a6ebcb6c1
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: qa-only
+          POSTGRES_DB: gopure_image_smoke
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Verify exact CI and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          R="repos/$GITHUB_REPOSITORY"
+          gh api "$R/actions/runs/52557263817" | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .conclusion=="success" and .head_branch=="codex/gopure-consolidada-final-20261228" and .path==".github/workflows/gopure-isolated.yml" and .actor.id==286651795'
+          gh api "$R/actions/runs/52557263817/jobs" | jq -e --arg sha "$SOURCE" '(.jobs|length)==10 and all(.jobs[]; .head_sha==$sha and .conclusion=="success" and .status=="completed") and ([.jobs[].name]|sort)==(["candidate","validate (browser)","validate (campaigns)","validate (channels)","validate (conversations)","validate (desk)","validate (frontend)","validate (nico)","validate (operations)","validate (storage)"]|sort)'
+      - uses: ruby/setup-ruby@v1
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        id: image
+        with:
+          context: .
+          file: ./docker/Dockerfile
+          platforms: linux/amd64
+          build-args: NODE_OPTIONS=--max-old-space-size=6144 --openssl-legacy-provider
+          labels: org.opencontainers.image.revision=${{ env.SOURCE }}
+          tags: ${{ env.IMAGE }}
+          load: true
+          push: false
+          provenance: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.13.0
+      - name: Install isolated browser
+        working-directory: scripts/qa/gopure
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/playwright-core/cli.js install --with-deps chromium
+      - name: Validate compiled assets, Rails and Sidekiq
+        env:
+          DB_SERVICE: ${{ job.services.postgres.id }}
+          CACHE_SERVICE: ${{ job.services.redis.id }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint sh "$IMAGE" -ec '
+            test -n "$(find public -name "*.js" -size +100k -print -quit)"
+            test -n "$(find public -name "*.css" -size +1k -print -quit)"
+            test -z "$(find /app -type f \( -name ".env*" -o -name "*.sqlite*" -o -name "master.key" -o -name "*.p12" \) -print -quit)"
+            if grep -rlE "^-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----" /app >/dev/null; then exit 1; fi
+          '
+          rc=0
+          bash scripts/qa/gopure/image.sh > "$RUNNER_TEMP/qa.log" 2>&1 || rc=$?
+          grep -E '^(migrations|fixtures|browser|worker|restart|recovery|QA verification|Product error|Status |Page error|.*\.rb:[0-9]+:in )' "$RUNNER_TEMP/qa.log" | cut -c1-140 | tail -18 || true
+          exit "$rc"
+      - name: Verify Docker identity, publish one immutable reference and check registry
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref="$PACKAGE:$TAG"
+          image="gopure:candidate-$SOURCE"
+          expected="${{ steps.image.outputs.imageid }}"
+          [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker image inspect "$image" | jq -e --arg sha "$SOURCE" --arg id "$expected" '.[0] | .Id==$id and .Os=="linux" and .Architecture=="amd64" and .Config.Labels["org.opencontainers.image.revision"]==$sha'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52557263817" --jq .conclusion)" = success
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$image" "$ref"
+          node --input-type=module -e "import {unused} from './.github/release/registry.mjs';await unused(process.env.TAG)"
+          docker push "$ref" | tee "$RUNNER_TEMP/push.txt"
+          digest=$(grep -oE 'digest: sha256:[0-9a-f]{64}' "$RUNNER_TEMP/push.txt" | cut -d' ' -f2)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/manifest"
+          echo "${digest#sha256:}  $RUNNER_TEMP/manifest" | sha256sum -c -
+          jq -e --arg id "$expected" '.config.digest==$id' "$RUNNER_TEMP/manifest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Verified $ref@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Published ${{ steps.release.outputs.digest }}
+        run: echo Verified
   plan:
+    if: github.ref != 'refs/heads/codex/gopure-promote-cdfc232b3'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.check.outputs.matrix }}
