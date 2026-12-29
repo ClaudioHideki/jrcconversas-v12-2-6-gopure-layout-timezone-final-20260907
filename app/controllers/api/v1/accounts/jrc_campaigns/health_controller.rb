@@ -1,5 +1,7 @@
 class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::JrcCampaigns::BaseController
   def show
+    return render_activity if request.get? && params.key?(:activity_days)
+
     profile = JrcCampaigns::HealthProfile.find_by(account: Current.account)
     alerts = recent_events
     settings = profile&.settings || {}
@@ -26,6 +28,15 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
   end
 
   private
+
+  def render_activity
+    return head :unprocessable_entity unless %w[7 15 30].include?(params[:activity_days])
+
+    at = Time.current
+    days = params[:activity_days].to_i
+    activity = cloud_channels.to_h { |box| [box.id, JrcCampaigns::QualityHistory.new(box, (at - days.days)..at).call] }
+    render json: { activity: activity, at: at.to_i, days: days }
+  end
 
   def cloud_channels
     @cloud_channels ||= Current.account.inboxes.where(channel_type: 'Channel::Whatsapp').includes(:channel).select do |box|

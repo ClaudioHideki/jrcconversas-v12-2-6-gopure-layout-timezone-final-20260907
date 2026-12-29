@@ -7,6 +7,12 @@ class JrcCampaignsAPI extends ApiClient {
     super('jrc_campaigns/campaigns', { accountScoped: true });
   }
 
+  healthActivity(days) {
+    return axios.get(`${super.baseUrl()}/jrc_campaigns/health`, {
+      params: { activity_days: days },
+    });
+  }
+
   health(action, settings) {
     const url = `${super.baseUrl()}/jrc_campaigns/health`;
     if (action === 'refresh') return axios.post(`${url}/refresh`);

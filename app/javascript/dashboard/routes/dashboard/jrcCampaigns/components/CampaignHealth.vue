@@ -2,7 +2,7 @@
 import HealthAssessment from './HealthAssessment.vue';
 import QualityTimeline from './QualityTimeline.vue';
 import HealthRecipients from './HealthRecipients.vue';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from 'dashboard/api/jrcCampaigns';
 
@@ -57,6 +57,36 @@ const tabs = [
 ];
 const alertsPanel = ref(null);
 const tab = ref(tabs[0]);
+const assessmentDays = ref(7);
+const historyResult = ref(null);
+const historyMessage = ref('');
+let requestId = 0;
+const loadActivity = async () => {
+  requestId += 1;
+  const id = requestId;
+  historyResult.value = null;
+  historyMessage.value = '';
+  if (
+    assessmentDays.value === 1 ||
+    !['Números', 'Templates'].includes(tab.value)
+  )
+    return;
+  historyMessage.value = 'Consultando envios…';
+  try {
+    const { data: result } = await api.healthActivity(assessmentDays.value);
+    if (requestId !== id) return;
+    if (!result.activity || result.days !== assessmentDays.value)
+      throw new Error();
+    historyResult.value = result;
+    historyMessage.value = '';
+  } catch {
+    if (requestId === id)
+      historyMessage.value =
+        'Histórico indisponível. Tente atualizar a avaliação.';
+  }
+};
+watch([tab, assessmentDays], loadActivity);
+
 const searchLabel = 'Buscar template';
 const boxLabel = 'Filtrar por número';
 const filter = ref('');
@@ -211,6 +241,7 @@ const run = async (action, settings = rules.value) => {
       action === 'poll' ? 'show' : action,
       settings
     );
+    if (action === 'refresh') loadActivity();
     unavailable.value = false;
     emit('update', {
       catalog: response.data.catalog,
@@ -455,9 +486,43 @@ onUnmounted(() => clearInterval(timer));
       <template v-if="tab === 'Números' || tab === 'Templates'">
         <p class="rounded-lg bg-n-alpha-1 p-3">
           {{
-            'A Meta informa a qualidade e o status. O JRC mostra sinais das 24 horas anteriores à consulta, sem autorizar envios. Um template aprovado pode estar sem classificação.'
+            'A Meta informa a qualidade e o status. O JRC avalia os envios do período escolhido. Essa avaliação não libera disparos. Um template aprovado pode estar sem classificação.'
           }}
         </p>
+        <div class="flex flex-wrap items-center gap-2">
+          <strong>{{ 'Avaliação do JRC' }}</strong>
+          <button
+            v-for="n in [1, 7, 15, 30]"
+            :key="n"
+            type="button"
+            class="rounded-md px-3 py-1"
+            :class="
+              assessmentDays === n
+                ? 'bg-emerald-700 text-white'
+                : 'bg-n-alpha-1'
+            "
+            :aria-pressed="assessmentDays === n"
+            @click="assessmentDays = n"
+          >
+            {{ n === 1 ? '24 h' : n + ' dias' }}
+          </button>
+          <span v-if="assessmentDays === 1">
+            {{ '24 horas anteriores à última consulta da Meta' }}
+          </span>
+          <template v-else>
+            <span aria-live="polite">
+              {{
+                historyMessage ||
+                (historyResult
+                  ? 'Até ' + date(historyResult.at) + ' (Brasília)'
+                  : '')
+              }}
+            </span>
+            <button type="button" class="text-n-blue-11" @click="loadActivity">
+              {{ 'Atualizar avaliação' }}
+            </button>
+          </template>
+        </div>
         <p v-if="!catalog.length">{{ labelFor('EMPTY') }}</p>
         <div v-if="tab === 'Templates'" class="flex flex-wrap gap-2">
           <input
@@ -522,11 +587,22 @@ onUnmounted(() => clearInterval(timer));
                 </td>
                 <td class="p-3">
                   <HealthAssessment
-                    v-if="!unavailable && data.catalog[id].fresh"
-                    :activity="data.samples[id]?.[0]?.activity"
+                    v-if="
+                      assessmentDays === 1
+                        ? !unavailable && data.catalog[id].fresh
+                        : historyResult
+                    "
+                    :days="assessmentDays"
+                    :activity="
+                      assessmentDays === 1
+                        ? data.samples[id]?.[0]?.activity
+                        : historyResult.activity[id]
+                    "
                     :model="tab === 'Templates' ? name : ''"
                   />
-                  <span v-else>{{ 'Aguardando atualização' }}</span>
+                  <span v-else>
+                    {{ historyMessage || 'Aguardando atualização' }}
+                  </span>
                 </td>
                 <td class="p-3">
                   {{ unavailable ? '—' : statusLabel(model.status) }}

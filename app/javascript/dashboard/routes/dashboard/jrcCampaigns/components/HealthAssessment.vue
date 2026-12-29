@@ -4,7 +4,11 @@ const props = defineProps({
   activity: { type: Object, default: null },
   model: { type: String, default: '' },
   expanded: Boolean,
+  days: { type: Number, default: 1 },
 });
+const period = computed(() =>
+  props.days === 1 ? '24 h' : props.days + ' dias'
+);
 const totals = computed(() => {
   const result = {
     sent: 0,
@@ -34,7 +38,7 @@ const assessment = computed(() => {
   if (refusals) return 'Revisar recusas';
   if (restrictions) return 'Revisar restrições';
   if (failed) return 'Verificar falhas';
-  if (!sent) return 'Sem envios em 24 h';
+  if (!sent) return 'Sem envios em ' + period.value;
   if (!delivered) return 'Sem entrega confirmada';
   if (replied) return 'Houve respostas';
   if (read) return 'Houve leituras';
@@ -58,7 +62,11 @@ const metrics = [
     </strong>
     <details v-if="totals.sent || totals.failed" :open="expanded">
       <summary class="cursor-pointer text-n-blue-11">
-        {{ 'Indicadores das 24 h anteriores' }}
+        {{
+          days === 1
+            ? 'Indicadores das 24 h anteriores'
+            : 'Indicadores dos últimos ' + period
+        }}
       </summary>
       <dl
         :class="
@@ -71,7 +79,23 @@ const metrics = [
           class="my-1 rounded-lg bg-n-alpha-1 p-2"
         >
           <dt>{{ label }}</dt>
-          <dd class="font-semibold">{{ totals[key] }}</dd>
+          <dd class="font-semibold">
+            {{ totals[key] }}
+            <span
+              v-if="
+                days > 1 && totals.sent && ['delivered', 'read'].includes(key)
+              "
+            >
+              {{
+                ' (' +
+                (totals[key] / totals.sent).toLocaleString('pt-BR', {
+                  style: 'percent',
+                  maximumFractionDigits: 1,
+                }) +
+                ' dos envios)'
+              }}
+            </span>
+          </dd>
           <div v-if="expanded" class="mt-1 h-2 rounded bg-n-alpha-2">
             <div
               class="h-2 rounded"

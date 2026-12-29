@@ -4,10 +4,15 @@ import CampaignHealth from '../components/CampaignHealth.vue';
 import api from 'dashboard/api/jrcCampaigns';
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }));
-vi.mock('dashboard/api/jrcCampaigns', () => ({ default: { health: vi.fn() } }));
+vi.mock('dashboard/api/jrcCampaigns', () => ({
+  default: { health: vi.fn(), healthActivity: vi.fn() },
+}));
 enableAutoUnmount(afterEach);
 
 const open = async overrides => {
+  api.healthActivity.mockImplementation(async days => ({
+    data: { days, at: 1234567890, activity: { 1: { rows: [] } } },
+  }));
   const sample = {
     at: Math.floor(Date.now() / 1000),
     number: 'GREEN',
@@ -207,4 +212,72 @@ it('keeps missing activity separate from an empty observation', async () => {
   const wrapper = await open({});
   expect(wrapper.text()).toContain('Sem dados de atividade');
   expect(wrapper.text()).not.toContain('Sem envios em 24 h');
+});
+
+it('assesses historical activity without a Meta rating and ignores outdated requests', async () => {
+  const wrapper = await open({});
+  api.health.mockResolvedValue({
+    data: {
+      settings: { monitor: true },
+      alerts: [],
+      inboxes: { 1: 'Synthetic' },
+      samples: {},
+      catalog: {
+        1: {
+          fresh: true,
+          number: { color: 'RED' },
+          models: {
+            'sale/pt_BR': {
+              color: 'UNKNOWN',
+              status: 'APPROVED',
+              availability: 'Piloto limitado',
+            },
+          },
+        },
+      },
+    },
+  });
+  await click(wrapper, 'JRC_CAMPAIGNS.QUALITY.REFRESH');
+  await flushPromises();
+  const result = days => ({
+    data: {
+      days,
+      at: 1234567890,
+      activity: {
+        1: {
+          rows: [
+            {
+              template: 'sale/pt_BR',
+              sent: 10,
+              delivered: 5,
+              read: 2,
+              failed: 1,
+              errors: { 131049: 1 },
+            },
+          ],
+        },
+      },
+    },
+  });
+  api.healthActivity.mockResolvedValueOnce(result(7));
+  await click(wrapper, 'Templates');
+  await flushPromises();
+  expect(wrapper.text()).toContain('Sem classificação');
+  expect(wrapper.text()).toContain('Revisar restrições');
+  expect(wrapper.text()).toContain('50% dos envios');
+  let resolve;
+  api.healthActivity.mockImplementationOnce(
+    () =>
+      new Promise(done => {
+        resolve = done;
+      })
+  );
+  await click(wrapper, '15 dias');
+  await click(wrapper, '30 dias');
+  resolve(result(15));
+  await flushPromises();
+  expect(wrapper.text()).toContain('Sem envios em 30 dias');
+  expect(wrapper.text()).toContain('Piloto limitado');
+  await click(wrapper, '24 h');
+  expect(wrapper.text()).toContain('Sem dados de atividade');
 });
