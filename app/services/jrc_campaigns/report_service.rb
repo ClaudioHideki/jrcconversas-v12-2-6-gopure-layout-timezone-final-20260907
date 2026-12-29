@@ -5,9 +5,13 @@ class JrcCampaigns::ReportService
     @per_page = per_page.to_i.clamp(1, 200)
   end
 
-  def as_json
+  def as_json(audience_health: false)
     scope = campaign.recipients.includes(:contact, :inbox, :execution, :deliveries).order(id: :desc)
-    page_json(scope)
+    report = page_json(scope)
+    return report unless audience_health && campaign.whatsapp?
+
+    phones = report.fetch(:recipients).filter_map { |row| row['phone_number'].presence }.uniq
+    report.merge(insights: JrcCampaigns::AudienceInsights.new(campaign).call(phones))
   end
 
   private
