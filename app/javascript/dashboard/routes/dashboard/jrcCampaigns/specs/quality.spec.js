@@ -31,6 +31,10 @@ const open = async overrides => {
   });
   const wrapper = mount(CampaignHealth);
   await flushPromises();
+  await wrapper
+    .findAll('nav button')
+    .find(b => b.text() === 'Histórico')
+    .trigger('click');
   return wrapper;
 };
 
@@ -39,8 +43,8 @@ describe('WhatsApp health', () => {
     const wrapper = await open({});
     expect(wrapper.text()).toContain('Saudável');
     expect(wrapper.text()).toContain('Atenção');
-    expect(wrapper.text()).toContain('PAUSED');
-    expect(wrapper.text()).toContain('MARKETING');
+    expect(wrapper.text()).toContain('Pausado');
+    expect(wrapper.text()).toContain('Marketing');
     expect(wrapper.emitted('update')[0][0]).toMatchObject({
       indicator: '🔴',
       alerts: 1,
@@ -92,4 +96,76 @@ describe('WhatsApp health', () => {
       expect(wrapper.text()).toContain('Desconhecido');
     }
   );
+});
+
+const click = (wrapper, label) =>
+  wrapper
+    .findAll('button')
+    .find(b => b.text() === label)
+    .trigger('click');
+it('separates phone and template quality and confirms before saving', async () => {
+  const wrapper = await open({});
+  await click(wrapper, 'Números');
+  expect(wrapper.text()).toContain('Conectado');
+  expect(wrapper.text()).not.toContain('sale');
+  await click(wrapper, 'Templates');
+  expect(wrapper.text()).toContain('Pausado');
+  expect(wrapper.text()).not.toContain('Conectado');
+  api.health.mockClear();
+  await click(wrapper, 'Ativar proteção recomendada');
+  await click(wrapper, 'Cancelar');
+  expect(api.health).not.toHaveBeenCalled();
+  await click(wrapper, 'Ativar proteção recomendada');
+  await click(wrapper, 'Confirmar ativação');
+  expect(api.health).toHaveBeenCalledWith(
+    'save',
+    expect.objectContaining({
+      monitor: true,
+      adaptive: true,
+      progressive: true,
+      frequency: 1,
+      weekly: 3,
+      monthly: 8,
+      batch: 150,
+      initial: 50,
+      interval: 10,
+      failure_percent: 10,
+      pause: ['RED'],
+    })
+  );
+});
+it('loads only the selected WhatsApp report and separates blocks from restrictions', async () => {
+  const wrapper = await open({});
+  await wrapper.setProps({
+    campaigns: [
+      { id: 7, name: 'Oferta', delivery_channel: 'whatsapp' },
+      { id: 8, name: 'Outra', delivery_channel: 'email' },
+    ],
+  });
+  api.report = vi.fn().mockResolvedValue({
+    data: {
+      pagination: { page: 1, pages: 1, total: 2 },
+      recipients: [
+        { id: 1, phone_number: '1' },
+        { id: 2, phone_number: '2' },
+      ],
+      insights: {
+        rows: [
+          { phone: '1', blocked: true },
+          { phone: '2', recent_streak: 2 },
+        ],
+      },
+    },
+  });
+  await click(wrapper, 'Destinatários');
+  expect(wrapper.text()).not.toContain('Outra');
+  await wrapper.get('select').setValue('7');
+  await flushPromises();
+  expect(api.report).toHaveBeenCalledWith(7, {
+    page: 1,
+    per_page: 25,
+    audience_health: '1',
+  });
+  expect(wrapper.text()).toContain('Bloqueado');
+  expect(wrapper.text()).toContain('Restrições recentes · 2');
 });

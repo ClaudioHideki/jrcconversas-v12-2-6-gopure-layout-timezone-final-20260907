@@ -19,6 +19,19 @@ RSpec.describe 'Campaign deletion and receipt reports', type: :request do
 
   before { account.enable_features!('jrc_campaigns') }
 
+  it 'includes account history only on request for recipients in the current report page' do
+    delivery
+    get "#{path}/report", headers: headers
+    expect(response.parsed_body).not_to have_key('insights')
+
+    get "#{path}/report", params: { audience_health: '1', per_page: 1 }, headers: headers
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig('insights', 'rows').pluck('phone')).to eq([recipient.phone_number])
+
+    get "#{path}/report", params: { audience_health: '1', page: 2, per_page: 1 }, headers: headers
+    expect(response.parsed_body.dig('insights', 'rows')).to eq([])
+  end
+
   it 'deletes completed campaigns and their reports without removing contacts or messages' do
     delivery
     contact = create(:contact, account: account)

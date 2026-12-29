@@ -187,7 +187,12 @@ class Api::V1::Accounts::JrcCampaigns::CampaignsController < Api::V1::Accounts::
   end
 
   def report
-    render json: JrcCampaigns::ReportService.new(@campaign, page: params[:page], per_page: params[:per_page]).as_json
+    report = JrcCampaigns::ReportService.new(@campaign, page: params[:page], per_page: params[:per_page]).as_json
+    if params[:audience_health] == '1' && @campaign.whatsapp?
+      phones = report.fetch(:recipients).filter_map { |row| row['phone_number'].presence }.uniq
+      report[:insights] = JrcCampaigns::AudienceInsights.new(@campaign).call(phones)
+    end
+    render json: report
   end
 
   private

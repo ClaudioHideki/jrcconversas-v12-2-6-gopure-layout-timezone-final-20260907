@@ -2,6 +2,8 @@ export async function flow(p, full = false) {
   const click = async text => p.getByText(text, { exact: true }).last().click();
   await p.screenshot({path:'tmp/isolated-qa/principal.png'});
   await click('Saúde do WhatsApp');
+  const healthTab = name => p.getByRole('navigation').getByRole('button', {name, exact:true}).click();
+  await healthTab('Configurações');
   await p.getByLabel(/Monitorar a qualidade/).check();
   await p.getByLabel(/Contatos únicos em 24h por portfólio/).first().fill('2000');
   for (const [name, value] of [['Máximo do piloto', '5'], ['Mensagens por lote','20'], ['Intervalo entre lotes','5'], ['Redução do lote','50']]) {
@@ -10,6 +12,7 @@ export async function flow(p, full = false) {
   await click('Salvar proteções para toda a conta');
   await p.getByText('Configuração salva.').waitFor();
   await p.screenshot({ path: 'tmp/isolated-qa/saude.png' });
+  await healthTab('Histórico');
   for (const [color, name] of [['Crítico','red'], ['Atenção','yellow'], ['Saudável','green']]) {
     if (full) await p.waitForTimeout(6100);
     await click('Consultar Meta agora');
@@ -18,14 +21,17 @@ export async function flow(p, full = false) {
     await quality.first().scrollIntoViewIfNeeded();
     await p.screenshot({path:'tmp/isolated-qa/qualidade-'+name+'.png'});
   }
+  await healthTab('Visão geral');
   await click('Alertas recentes por campanha');
   await p.screenshot({path:'tmp/isolated-qa/alertas.png'});
+  await healthTab('Configurações');
   await p.getByText('Monitoramento ativo · Vermelho pausa o envio', {exact:true}).waitFor();
   await p.locator('fieldset').filter({hasText:'Monitoramento ativo'}).screenshot({path:'tmp/isolated-qa/protecoes.png'});
   await p.reload();
   await click('Saúde do WhatsApp');
   await click('Alertas recentes por campanha');
-  await p.getByText(/Número RED/).first().waitFor();
+  await p.getByText(/Número Vermelho/i).first().waitFor();
+  await healthTab('Histórico');
   await p.screenshot({path:'tmp/isolated-qa/historico.png',fullPage:true});
   for (const n of [15,30,7]) {
     await click(n+' dias');

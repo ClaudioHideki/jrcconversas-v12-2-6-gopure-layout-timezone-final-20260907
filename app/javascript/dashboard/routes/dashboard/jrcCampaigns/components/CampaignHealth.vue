@@ -1,5 +1,6 @@
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue';
+import HealthRecipients from './HealthRecipients.vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from 'dashboard/api/jrcCampaigns';
 
@@ -43,8 +44,41 @@ const badge = result => {
     return '⚪';
   return '🟢';
 };
-const describe = row =>
-  [row?.status, row?.availability].filter(Boolean).join(' · ');
+
+const tabs = [
+  'Visão geral',
+  'Números',
+  'Templates',
+  'Destinatários',
+  'Histórico',
+  'Configurações',
+];
+const alertsPanel = ref(null);
+const tab = ref(tabs[0]);
+const searchLabel = 'Buscar template';
+const boxLabel = 'Filtrar por número';
+const filter = ref('');
+const boxFilter = ref('');
+const statusLabel = value =>
+  ({
+    UNKNOWN: 'Sem classificação',
+    CONNECTED: 'Conectado',
+    DISCONNECTED: 'Desconectado',
+    BANNED: 'Banido',
+    APPROVED: 'Aprovado',
+    PAUSED: 'Pausado',
+    DISABLED: 'Desativado',
+    REJECTED: 'Rejeitado',
+    PENDING: 'Em análise',
+    GREEN: 'Verde',
+    RED: 'Vermelho',
+    YELLOW: 'Amarelo',
+    MARKETING: 'Marketing',
+    UTILITY: 'Utilidade',
+    AUTHENTICATION: 'Autenticação',
+  })[value] ||
+  value ||
+  'Sem informação';
 const unavailable = ref(false);
 
 const expired = sample =>
@@ -93,6 +127,59 @@ const fields = {
   rest_hours: 'Descanso mínimo por contato (h)',
 };
 const rules = ref({});
+const catalog = computed(() => Object.entries(data.value?.catalog || {}));
+const models = computed(() =>
+  catalog.value.flatMap(([id, box]) =>
+    Object.entries(box.models).map(([name, model]) => ({ id, name, model }))
+  )
+);
+const visibleModels = computed(() =>
+  models.value.filter(
+    ({ id, name }) =>
+      (!boxFilter.value || id === boxFilter.value) &&
+      name.toLowerCase().includes(filter.value.trim().toLowerCase())
+  )
+);
+const rating = (id, row) =>
+  color(data.value.samples[id]?.[0] || { error: true }, row.color, 0);
+const proposal = ref(null);
+const baseline = ref('');
+const changedElsewhere = computed(
+  () => data.value && baseline.value !== JSON.stringify(data.value.settings)
+);
+const explain = message =>
+  message?.replace(
+    /\b(RED|GREEN|YELLOW|UNKNOWN|PAUSED|DISABLED|REJECTED|DISCONNECTED|BANNED)\b/g,
+    statusLabel
+  );
+
+function recommend() {
+  const saved = rules.value;
+  const batch = Math.min(saved.batch || 150, 150);
+  const next = {
+    ...saved,
+    monitor: true,
+    progressive: true,
+    adaptive: true,
+    pause: [...new Set([...saved.pause, 'RED'])],
+    batch,
+    initial: Math.min(saved.initial || 50, batch, 50),
+    growth: saved.growth || 25,
+    interval: Math.max(saved.interval || 0, 10),
+    reduction: Math.max(saved.reduction || 0, 50),
+  };
+  Object.entries({
+    pilot: 50,
+    frequency: 1,
+    weekly: 3,
+    monthly: 8,
+    failure_percent: 10,
+  }).forEach(([key, max]) => {
+    next[key] = Math.min(saved[key] || max, max);
+  });
+  proposal.value = next;
+}
+
 const selected = ref({});
 const picked = (history, id) =>
   range(history).find(point => point.at === selected.value[id]) || history[0];
@@ -104,14 +191,14 @@ const date = at =>
   new Date(at * 1000).toLocaleString('pt-BR', {
     timeZone: 'America/Sao_Paulo',
   });
-const run = async action => {
-  if (busy.value) return;
+const run = async (action, settings = rules.value) => {
+  if (busy.value || (action === 'save' && changedElsewhere.value)) return;
   busy.value = true;
   if (action !== 'poll') note.value = '';
   try {
     const response = await api.health(
       action === 'poll' ? 'show' : action,
-      rules.value
+      settings
     );
     unavailable.value = false;
     emit('update', {
@@ -124,6 +211,7 @@ const run = async action => {
       return;
     }
     data.value = response.data;
+    baseline.value = JSON.stringify(response.data.settings);
     rules.value = {
       overrides: {},
       idle_minutes: 30,
@@ -142,10 +230,13 @@ const run = async action => {
       pilot: 0,
       progressive: false,
       pause: [],
-      ...response.data.settings,
+      ...JSON.parse(JSON.stringify(response.data.settings)),
     };
     selected.value = {};
-    if (action === 'save') note.value = 'Configuração salva.';
+    if (action === 'save') {
+      proposal.value = null;
+      note.value = 'Configuração salva.';
+    }
   } catch (e) {
     if (action !== 'save') {
       unavailable.value = true;
@@ -169,24 +260,13 @@ onUnmounted(() => clearInterval(timer));
 <template>
   <section class="mb-4 rounded-xl border border-n-weak p-4">
     <h2 class="text-lg font-semibold">{{ labelFor('TITLE') }}</h2>
-    <div class="my-3 flex flex-wrap gap-2">
-      <button
-        v-for="n in [7, 15, 30]"
-        :key="n"
-        type="button"
-        :aria-pressed="days === n"
-        class="rounded-lg border px-3 py-2"
-        :class="days === n ? 'bg-emerald-700 text-white' : 'border-n-weak'"
-        @click="
-          days = n;
-          selected = {};
-        "
-      >
-        {{ n }} {{ dayLabel }}
-      </button>
-    </div>
     <p role="status">{{ busy ? 'Consultando…' : note }}</p>
-    <div v-if="data" class="mt-3 grid gap-3">
+    <div v-if="data" class="mt-3 grid min-w-0 grid-cols-1 gap-3">
+      <p v-if="changedElsewhere" role="alert">
+        {{
+          'As regras foram alteradas em outra sessão. Recarregue a página antes de salvar.'
+        }}
+      </p>
       <div>
         {{ labelFor('BLOCKS') }} {{ data.blocked }}
         <button
@@ -198,183 +278,385 @@ onUnmounted(() => clearInterval(timer));
           {{ labelFor('REFRESH') }}
         </button>
       </div>
-      <section
-        v-for="item in campaigns.filter(c =>
-          ['running', 'paused'].includes(c.status)
-        )"
-        :key="item.id"
-      >
-        <strong>#{{ item.id }} · {{ item.name }}</strong>
-        {{ item.last_error }}
-        <button
-          type="button"
-          class="ml-2 text-n-blue-11"
-          @click="
-            $emit(
-              'action',
-              item,
-              item.status === 'running' ? 'pause' : 'resume'
-            )
-          "
-        >
-          {{
-            item.status === 'running'
-              ? 'Pausar campanha'
-              : 'Retomar após revisão'
-          }}
-        </button>
-      </section>
-      <div class="rounded-lg bg-n-alpha-1 p-2">
-        <strong>{{ labelFor('SAVED') }}</strong>
-        <p v-for="item in activeRules(data.settings)" :key="item">{{ item }}</p>
-        <p v-if="!activeRules(data.settings).length">
-          {{ labelFor('NO_LIMITS') }}
-        </p>
-        <p>
-          {{ labelFor('REST') }} ·
-          {{ data.settings.progressive ? 'Ativo' : 'Desativado' }}
-        </p>
-        <p>
-          {{ labelFor('ADAPTIVE') }} ·
-          {{ data.settings.adaptive ? 'Ativo' : 'Desativado' }}
-        </p>
-      </div>
-      <details v-if="data.alerts?.length">
-        <summary>{{ labelFor('ALERTS') }}</summary>
-        <p v-for="([id, at, reason], i) in data.alerts" :key="i">
-          {{ id }} · {{ date(Date.parse(at) / 1000) }} · {{ reason }}
-        </p>
-      </details>
-      <p v-if="!data.settings.monitor" class="font-semibold text-amber-700">
-        {{ 'Monitoramento desativado' }}
-      </p>
+
       <div
-        v-for="(box, id) in data.catalog"
-        :key="id"
-        class="rounded-lg border border-n-weak p-3"
+        class="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-n-alpha-1 p-3"
       >
-        <strong>{{ data.inboxes[id] }} · {{ box.phone }}</strong>
-        <p>
+        <strong>
           {{
             unavailable
-              ? '⚪ Sem conexão com o servidor'
-              : box.number.color + ' · ' + describe(box.number)
+              ? 'Sem conexão com o servidor'
+              : data.settings.monitor
+                ? 'Monitoramento ativo'
+                : 'Monitoramento desativado'
           }}
-          · {{ box.minutes }} {{ labelFor('MINUTES') }}
-        </p>
-        <p v-if="!box.fresh">{{ '⚪ Dados antigos ou indisponíveis' }}</p>
-        <p v-for="(model, name) in box.models" :key="name">
-          {{ name }} ·
-          {{ unavailable ? '⚪' : model.color + ' · ' + describe(model) }}
-        </p>
-      </div>
-      <p v-if="!Object.keys(data.samples).length">{{ labelFor('EMPTY') }}</p>
-      <section
-        v-for="(history, id) in data.samples"
-        :key="id"
-        class="rounded-lg border border-n-weak p-3"
-      >
-        <strong>{{ data.inboxes[id] || 'Caixa removida' }}</strong>
-        <div
-          class="my-2 flex h-8 items-end gap-1 overflow-x-auto"
-          :aria-label="labelFor('NUMBER_HISTORY')"
+        </strong>
+        <button
+          type="button"
+          class="rounded-lg bg-emerald-700 px-4 py-2 text-white"
+          :disabled="busy || unavailable || changedElsewhere"
+          @click="recommend"
         >
+          {{ 'Ativar proteção recomendada' }}
+        </button>
+      </div>
+      <section v-if="proposal" class="rounded-lg border border-n-weak p-4">
+        <h3 class="font-semibold">
+          {{ 'Revisar proteção para toda a conta' }}
+        </h3>
+        <p>
+          {{
+            'Ao confirmar, você salva também as edições atuais. As regras afetam campanhas agendadas e em andamento. Podem pausar envios, estender a duração ou pular contatos.'
+          }}
+        </p>
+        <p>
+          {{
+            'Monitoramento ativo, pausa no vermelho, descanso progressivo e lotes adaptativos. Limites específicos das caixas continuam valendo.'
+          }}
+        </p>
+        <p>
+          {{ 'Pausar em' }} · {{ proposal.pause.map(statusLabel).join(', ') }}
+        </p>
+        <p v-if="!proposal.pause.includes('UNKNOWN')">
+          {{
+            'Sem leitura recente, a ausência de classificação por si só não pausa os envios. O piloto exige template aprovado e consulta recente.'
+          }}
+        </p>
+        <p v-else>
+          {{ 'A pausa por qualidade desconhecida prevalece sobre o piloto.' }}
+        </p>
+        <p v-for="(limits, id) in proposal.overrides" :key="id">
+          {{ data.inboxes[id] }} ·
+          {{
+            Object.entries(limits)
+              .map(([key, value]) => fields[key] + ' ' + value)
+              .join(' · ')
+          }}
+        </p>
+        <ul class="my-3 grid gap-1 md:grid-cols-2">
+          <li v-for="line in activeRules(proposal)" :key="line">{{ line }}</li>
+        </ul>
+        <button
+          type="button"
+          class="rounded-lg bg-emerald-700 px-3 py-2 text-white"
+          :disabled="busy || unavailable || changedElsewhere"
+          @click="run('save', proposal)"
+        >
+          {{ 'Confirmar ativação' }}
+        </button>
+        <button
+          type="button"
+          class="ml-4"
+          :disabled="busy"
+          @click="proposal = null"
+        >
+          {{ 'Cancelar' }}
+        </button>
+      </section>
+      <nav class="flex flex-wrap gap-2 border-b border-n-weak pb-2">
+        <button
+          v-for="name in tabs"
+          :key="name"
+          type="button"
+          class="rounded-lg px-3 py-2 font-medium"
+          :aria-pressed="tab === name"
+          :class="tab === name ? 'bg-emerald-700 text-white' : 'bg-n-alpha-1'"
+          @click="tab = name"
+        >
+          {{ name }}
+        </button>
+      </nav>
+      <template v-if="tab === 'Visão geral'">
+        <div class="grid gap-3 md:grid-cols-3">
           <button
-            v-for="(point, i) in range(history)"
-            :key="point.at"
-            type="button"
-            class="w-3 shrink-0 rounded-t"
-            :style="bar(point)"
-            :title="date(point.at) + ' · ' + color(point, point.number, i + 1)"
-            @click="selected[id] = point.at"
-          />
-        </div>
-        <select v-model="selected[id]" :aria-label="labelFor('NUMBER_HISTORY')">
-          <option :value="undefined">{{ labelFor('LATEST') }}</option>
-          <option
-            v-for="(sample, i) in range(history)"
-            :key="sample.at"
-            :value="sample.at"
-          >
-            {{ date(sample.at) }} · {{ color(sample, sample.number, i) }}
-          </option>
-        </select>
-        <div v-for="sample in [picked(history, id)]" :key="sample.at">
-          <p>
-            {{ labelFor('NUMBER') }}
-            {{ color(sample, sample.number, sample !== history[0]) }} ·
-            {{ sample.phone_id }} · {{ sample.status || 'UNKNOWN' }} ·
-            {{ date(sample.at) }} {{ labelFor('ZONE') }} ·
-            {{ labelFor('TIER') }} {{ sample.tier || 'UNKNOWN' }}
-          </p>
-          <p
-            v-if="sample === history[0] && expired(sample)"
-            class="text-n-ruby-11"
-          >
-            {{ sample.reason || labelFor('ERROR') }}
-          </p>
-          <div
-            v-for="(score, name) in sample.templates"
+            v-for="[name, count] in [
+              ['Números', catalog.length],
+              ['Templates', models.length],
+              ['Alertas', data.alerts?.length || 0],
+            ]"
             :key="name"
-            class="my-2 border-t border-n-weak pt-2"
+            type="button"
+            class="rounded-lg border border-n-weak p-4 text-left"
+            @click="
+              name === 'Alertas' ? (alertsPanel.open = true) : (tab = name)
+            "
           >
-            <div
-              class="flex h-6 items-end gap-1 overflow-x-auto"
-              :aria-label="name"
-            >
-              <button
-                v-for="(point, i) in range(history)"
-                v-show="point.templates?.[name]"
-                :key="point.at"
-                type="button"
-                class="w-3 shrink-0 rounded-t"
-                :style="bar(point, name)"
-                :title="
-                  date(point.at) +
-                  ' · ' +
-                  color(point, point.templates?.[name], i + 1)
-                "
-                @click="selected[id] = point.at"
-              />
-            </div>
-            {{ name }} · {{ sample.details?.[name]?.category || '—' }} ·
-            {{ sample.details?.[name]?.status || 'UNKNOWN' }} ·
-            {{ color(sample, score, sample !== history[0]) }}
+            {{ name }}
+            <strong class="block text-2xl">{{ count }}</strong>
+          </button>
+        </div>
+        <section
+          v-for="item in campaigns.filter(c =>
+            ['running', 'paused'].includes(c.status)
+          )"
+          :key="item.id"
+        >
+          <strong>#{{ item.id }} · {{ item.name }}</strong>
+          {{ explain(item.last_error) }}
+          <button
+            type="button"
+            class="ml-2 text-n-blue-11"
+            @click="
+              $emit(
+                'action',
+                item,
+                item.status === 'running' ? 'pause' : 'resume'
+              )
+            "
+          >
+            {{
+              item.status === 'running'
+                ? 'Pausar campanha'
+                : 'Retomar após revisão'
+            }}
+          </button>
+        </section>
+        <div class="rounded-lg bg-n-alpha-1 p-2">
+          <strong>{{ labelFor('SAVED') }}</strong>
+          <p v-for="item in activeRules(data.settings)" :key="item">
+            {{ item }}
+          </p>
+          <p v-if="!activeRules(data.settings).length">
+            {{ labelFor('NO_LIMITS') }}
+          </p>
+          <p>
+            {{ labelFor('REST') }} ·
+            {{ data.settings.progressive ? 'Ativo' : 'Desativado' }}
+          </p>
+          <p>
+            {{ labelFor('ADAPTIVE') }} ·
+            {{ data.settings.adaptive ? 'Ativo' : 'Desativado' }}
+          </p>
+        </div>
+        <details ref="alertsPanel">
+          <summary>{{ labelFor('ALERTS') }}</summary>
+          <p v-if="!data.alerts?.length">{{ 'Sem alertas recentes.' }}</p>
+          <p v-for="([id, at, reason], i) in data.alerts" :key="i">
+            {{ id }} · {{ date(Date.parse(at) / 1000) }} · {{ explain(reason) }}
+          </p>
+        </details>
+      </template>
+      <template v-if="tab === 'Números' || tab === 'Templates'">
+        <p v-if="!catalog.length">{{ labelFor('EMPTY') }}</p>
+        <div v-if="tab === 'Templates'" class="flex flex-wrap gap-2">
+          <input
+            v-model="filter"
+            type="search"
+            :placeholder="searchLabel"
+            :aria-label="searchLabel"
+          />
+          <select v-model="boxFilter" :aria-label="boxLabel">
+            <option value="">{{ 'Todos os números' }}</option>
+            <option v-for="[id, box] in catalog" :key="id" :value="id">
+              {{ data.inboxes[id] }} · {{ box.phone }}
+            </option>
+          </select>
+        </div>
+        <div v-if="catalog.length" class="min-w-0 overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-n-alpha-1">
+              <tr>
+                <th
+                  v-for="title in [
+                    tab === 'Números' ? 'Número e caixa' : 'Template e caixa',
+                    'Qualidade',
+                    'Status na Meta',
+                    'Disponibilidade',
+                    'Última consulta (Brasília)',
+                  ]"
+                  :key="title"
+                  class="p-3"
+                >
+                  {{ title }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="{ id, name, model } in tab === 'Templates'
+                  ? visibleModels
+                  : catalog.map(([key, box]) => ({
+                      id: key,
+                      name: box.phone,
+                      model: box.number,
+                    }))"
+                :key="id + '-' + name"
+                class="border-b border-n-weak"
+              >
+                <td class="p-3">
+                  <strong>{{ name }}</strong>
+                  <div>{{ data.inboxes[id] }}</div>
+                </td>
+                <td class="p-3">
+                  {{ unavailable ? 'Sem conexão' : rating(id, model) }}
+                </td>
+                <td class="p-3">
+                  {{ unavailable ? '—' : statusLabel(model.status) }}
+                </td>
+                <td class="p-3">
+                  {{
+                    unavailable
+                      ? 'Sem confirmação recente'
+                      : explain(model.availability)
+                  }}
+                  <div v-if="!data.catalog[id].fresh">
+                    {{ 'Dados antigos ou indisponíveis' }}
+                  </div>
+                </td>
+                <td class="p-3">
+                  {{
+                    data.samples[id]?.[0]?.at
+                      ? date(data.samples[id][0].at)
+                      : 'Sem consulta'
+                  }}
+                  <div>
+                    {{ data.catalog[id].minutes }} {{ labelFor('MINUTES') }}
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="tab === 'Templates' && !visibleModels.length">
+            {{ 'Nenhum template encontrado.' }}
+          </p>
+        </div>
+      </template>
+      <HealthRecipients v-if="tab === 'Destinatários'" :campaigns="campaigns" />
+      <template v-if="tab === 'Histórico'">
+        <div class="my-3 flex flex-wrap gap-2">
+          <button
+            v-for="n in [7, 15, 30]"
+            :key="n"
+            type="button"
+            :aria-pressed="days === n"
+            class="rounded-lg border px-3 py-2"
+            :class="days === n ? 'bg-emerald-700 text-white' : 'border-n-weak'"
+            @click="
+              days = n;
+              selected = {};
+            "
+          >
+            {{ n }} {{ dayLabel }}
+          </button>
+        </div>
+        <p v-if="!Object.keys(data.samples).length">{{ labelFor('EMPTY') }}</p>
+        <section
+          v-for="(history, id) in data.samples"
+          :key="id"
+          class="rounded-lg border border-n-weak p-3"
+        >
+          <strong>{{ data.inboxes[id] || 'Caixa removida' }}</strong>
+          <div
+            class="my-2 flex h-8 items-end gap-1 overflow-x-auto"
+            :aria-label="labelFor('NUMBER_HISTORY')"
+          >
+            <button
+              v-for="(point, i) in range(history)"
+              :key="point.at"
+              type="button"
+              class="w-3 shrink-0 rounded-t"
+              :style="bar(point)"
+              :title="
+                date(point.at) + ' · ' + color(point, point.number, i + 1)
+              "
+              @click="selected[id] = point.at"
+            />
           </div>
-          <details v-if="sample.activity">
-            <summary>{{ labelFor('ACTIVITY') }}</summary>
+          <select
+            v-model="selected[id]"
+            :aria-label="labelFor('NUMBER_HISTORY')"
+          >
+            <option :value="undefined">{{ labelFor('LATEST') }}</option>
+            <option
+              v-for="(sample, i) in range(history)"
+              :key="sample.at"
+              :value="sample.at"
+            >
+              {{ date(sample.at) }} · {{ color(sample, sample.number, i) }}
+            </option>
+          </select>
+          <div v-for="sample in [picked(history, id)]" :key="sample.at">
             <p>
-              {{ labelFor('ACTIVE') }} ·
-              {{ sample.activity.active.join(', ') || '—' }}
-            </p>
-            <p>
-              {{ labelFor('REPEATED') }} · {{ sample.activity.repeated }} ·
-              {{ labelFor('WITHDRAWALS') }} · {{ sample.activity.withdrawals }}
+              {{ labelFor('NUMBER') }}
+              {{ color(sample, sample.number, sample !== history[0]) }} ·
+              {{ sample.phone_id }} · {{ statusLabel(sample.status) }} ·
+              {{ date(sample.at) }} {{ labelFor('ZONE') }} ·
+              {{ labelFor('TIER') }} {{ sample.tier || 'Sem informação' }}
             </p>
             <p
-              v-for="row in sample.activity.rows"
-              :key="row.campaign + row.template"
+              v-if="sample === history[0] && expired(sample)"
+              class="text-n-ruby-11"
             >
-              #{{ row.campaign }} · {{ row.template }} · {{ row.sent }}
-              {{ labelFor('SENT') }} ({{ row.hour }} {{ labelFor('HOUR') }}) ·
-              {{ row.delivered }} {{ labelFor('DELIVERED') }} ({{
-                rate(row.delivered, row.sent)
-              }}) · {{ row.read }} {{ labelFor('READ') }} ({{
-                rate(row.read, row.sent)
-              }}) · {{ row.replied }} {{ labelFor('REPLIED') }} ({{
-                rate(row.replied, row.sent)
-              }}) · {{ row.failed }} {{ labelFor('FAILED') }}
-              <span v-for="(n, code) in row.errors" :key="code">
-                · {{ code }} ({{ n }})
-              </span>
+              {{ sample.reason || labelFor('ERROR') }}
             </p>
-            <p>
-              {{ labelFor('CAUTION') }}
-            </p>
-          </details>
-        </div>
-      </section>
-      <fieldset :disabled="busy" class="grid gap-3">
+            <div
+              v-for="(score, name) in sample.templates"
+              :key="name"
+              class="my-2 border-t border-n-weak pt-2"
+            >
+              <div
+                class="flex h-6 items-end gap-1 overflow-x-auto"
+                :aria-label="name"
+              >
+                <button
+                  v-for="(point, i) in range(history)"
+                  v-show="point.templates?.[name]"
+                  :key="point.at"
+                  type="button"
+                  class="w-3 shrink-0 rounded-t"
+                  :style="bar(point, name)"
+                  :title="
+                    date(point.at) +
+                    ' · ' +
+                    color(point, point.templates?.[name], i + 1)
+                  "
+                  @click="selected[id] = point.at"
+                />
+              </div>
+              {{ name }} · {{ statusLabel(sample.details?.[name]?.category) }} ·
+              {{ statusLabel(sample.details?.[name]?.status) }} ·
+              {{ color(sample, score, sample !== history[0]) }}
+            </div>
+            <details v-if="sample.activity">
+              <summary>{{ labelFor('ACTIVITY') }}</summary>
+              <p>
+                {{ labelFor('ACTIVE') }} ·
+                {{ sample.activity.active.join(', ') || '—' }}
+              </p>
+              <p>
+                {{ labelFor('REPEATED') }} · {{ sample.activity.repeated }} ·
+                {{ labelFor('WITHDRAWALS') }} ·
+                {{ sample.activity.withdrawals }}
+              </p>
+              <p
+                v-for="row in sample.activity.rows"
+                :key="row.campaign + row.template"
+              >
+                #{{ row.campaign }} · {{ row.template }} · {{ row.sent }}
+                {{ labelFor('SENT') }} ({{ row.hour }} {{ labelFor('HOUR') }}) ·
+                {{ row.delivered }} {{ labelFor('DELIVERED') }} ({{
+                  rate(row.delivered, row.sent)
+                }}) · {{ row.read }} {{ labelFor('READ') }} ({{
+                  rate(row.read, row.sent)
+                }}) · {{ row.replied }} {{ labelFor('REPLIED') }} ({{
+                  rate(row.replied, row.sent)
+                }}) · {{ row.failed }} {{ labelFor('FAILED') }}
+                <span v-for="(n, code) in row.errors" :key="code">
+                  · {{ code }} ({{ n }})
+                </span>
+              </p>
+              <p>
+                {{ labelFor('CAUTION') }}
+              </p>
+            </details>
+          </div>
+        </section>
+      </template>
+      <fieldset
+        v-if="tab === 'Configurações'"
+        :disabled="busy || !!proposal || changedElsewhere"
+        class="grid gap-3"
+      >
         <legend class="font-medium">{{ labelFor('RULES') }}</legend>
         <label>
           <input
@@ -420,7 +702,7 @@ onUnmounted(() => clearInterval(timer));
             class="ml-2"
           >
             <input v-model="rules.pause" type="checkbox" :value="color" />
-            {{ color }}
+            {{ statusLabel(color) }}
           </label>
         </div>
         <p>{{ labelFor('COLORS') }}</p>
