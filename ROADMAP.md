@@ -90,3 +90,7 @@ Atualização seletiva de Visão Geral/SLA, auditoria das demais telas e acesso 
 ## Sequências de campanhas
 
 Implementação local do [calendário de ofertas e respostas automáticas](docs/adr/0022-sequencias-de-campanhas.md). A homologação com uma caixa real e a publicação permanecem fora desta etapa.
+
+## Relatórios de campanhas
+
+A consulta de destinatários do WhatsApp passou da Central de Saúde para Relatórios, junto ao desempenho das campanhas. Validação local com dados sintéticos registrada em [TASKS.md](TASKS.md).

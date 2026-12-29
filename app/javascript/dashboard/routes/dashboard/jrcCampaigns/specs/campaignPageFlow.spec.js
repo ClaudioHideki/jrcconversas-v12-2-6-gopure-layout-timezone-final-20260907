@@ -88,7 +88,7 @@ describe('campaign page preserves the saved draft through review and launch', ()
     api.launch.mockResolvedValue({ data: { ...campaign, status: 'running' } });
   });
 
-  it('opens directly on dispatches and omits the consent registration tab', async () => {
+  it('opens on dispatches, omits consent registration and groups recipient history under reports', async () => {
     const wrapper = mount(JrcCampaignsPage, { global });
     await flushPromises();
     expect(wrapper.vm.activeTab).toBe('dispatches');
@@ -101,6 +101,24 @@ describe('campaign page preserves the saved draft through review and launch', ()
       'health',
     ]);
     expect(wrapper.text()).not.toContain('JRC_CAMPAIGNS.GOVERNANCE.CONSENTS');
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === 'JRC_CAMPAIGNS.TABS.REPORTS')
+      .trigger('click');
+    expect(wrapper.text()).toContain('JRC_CAMPAIGNS.REPORT_LAYOUT.RESULTS');
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === 'JRC_CAMPAIGNS.REPORT_AUDIENCE.TITLE')
+      .trigger('click');
+    expect(wrapper.text()).toContain('JRC_CAMPAIGNS.REPORT_AUDIENCE.CAMPAIGN');
+    expect(wrapper.text()).not.toContain('JRC_CAMPAIGNS.REPORT_LAYOUT.RESULTS');
+    await wrapper
+      .findAll('button')
+      .find(
+        button => button.text() === 'JRC_CAMPAIGNS.REPORT_LAYOUT.PERFORMANCE'
+      )
+      .trigger('click');
+    expect(wrapper.text()).toContain('JRC_CAMPAIGNS.REPORT_LAYOUT.RESULTS');
   });
 
   it('opens review for the same saved ID and sends a launch request only after approval and a separate Start click', async () => {

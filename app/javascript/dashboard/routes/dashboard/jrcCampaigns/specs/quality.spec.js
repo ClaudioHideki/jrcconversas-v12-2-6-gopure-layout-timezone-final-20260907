@@ -3,12 +3,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from 'vue-i18n';
 import messages from 'dashboard/i18n/locale/en/jrcCampaigns.json';
 import CampaignHealth from '../components/CampaignHealth.vue';
+import ReportsPanel from '../components/ReportsPanel.vue';
 import api from 'dashboard/api/jrcCampaigns';
 
 vi.mock('dashboard/api/jrcCampaigns', () => ({
-  default: { health: vi.fn(), healthActivity: vi.fn() },
+  default: { health: vi.fn(), healthActivity: vi.fn(), report: vi.fn() },
 }));
 enableAutoUnmount(afterEach);
+
+const withMessages = () => ({
+  plugins: [
+    createI18n({ legacy: false, locale: 'en', messages: { en: messages } }),
+  ],
+});
 
 const open = async overrides => {
   api.healthActivity.mockImplementation(async days => ({
@@ -35,13 +42,7 @@ const open = async overrides => {
       inboxes: { 1: 'Synthetic' },
     },
   });
-  const wrapper = mount(CampaignHealth, {
-    global: {
-      plugins: [
-        createI18n({ legacy: false, locale: 'en', messages: { en: messages } }),
-      ],
-    },
-  });
+  const wrapper = mount(CampaignHealth, { global: withMessages() });
   await flushPromises();
   await wrapper
     .findAll('nav button')
@@ -53,6 +54,14 @@ const open = async overrides => {
 describe('WhatsApp health', () => {
   it('distinguishes the official status from template and phone ratings', async () => {
     const wrapper = await open({});
+    expect(wrapper.findAll('nav button').map(button => button.text())).toEqual([
+      'Visão geral',
+      'Números',
+      'Templates',
+      'Histórico',
+      'Configurações',
+    ]);
+    expect(wrapper.text()).toContain('Histórico de qualidade');
     expect(wrapper.text()).toContain('Saudável');
     expect(wrapper.text()).toContain('Atenção');
     expect(wrapper.text()).toContain('Pausado');
@@ -148,29 +157,34 @@ it('separates phone and template quality and confirms before saving', async () =
   );
 });
 it('loads only the selected WhatsApp report and separates blocks from restrictions', async () => {
-  const wrapper = await open({});
-  await wrapper.setProps({
-    campaigns: [
-      { id: 7, name: 'Oferta', delivery_channel: 'whatsapp' },
-      { id: 8, name: 'Outra', delivery_channel: 'email' },
-    ],
+  const wrapper = mount(ReportsPanel, {
+    global: withMessages(),
+    props: {
+      campaigns: [
+        { id: 7, name: 'Oferta', delivery_channel: 'whatsapp' },
+        { id: 8, name: 'Outra', delivery_channel: 'email' },
+      ],
+    },
   });
-  api.report = vi.fn().mockResolvedValue({
+  api.report.mockResolvedValue({
     data: {
-      pagination: { page: 1, pages: 1, total: 2 },
+      pagination: { page: 1, pages: 1, total: 3 },
       recipients: [
-        { id: 1, phone_number: '1', status: 'failed' },
+        { id: 1, phone_number: '1', status: 'failed', error_code: '131050' },
         { id: 2, phone_number: '2', status: 'sent' },
+        { id: 3, phone_number: '3', status: 'delivered' },
       ],
       insights: {
         rows: [
           { phone: '1', blocked: true },
           { phone: '2', recent_streak: 2 },
+          { phone: '3', refused: true, delivered: 5, read: 3, replied: 1 },
         ],
       },
     },
   });
   await click(wrapper, 'Destinatários');
+  expect(api.report).not.toHaveBeenCalled();
   expect(wrapper.text()).not.toContain('Outra');
   await wrapper.get('select').setValue('7');
   await flushPromises();
@@ -180,7 +194,13 @@ it('loads only the selected WhatsApp report and separates blocks from restrictio
     audience_health: '1',
   });
   expect(wrapper.text()).toContain('Bloqueado');
+  expect(wrapper.text()).toContain('Código 131050');
   expect(wrapper.text()).toContain('Restrições recentes · 2');
+  expect(wrapper.text()).toContain('Histórico de recusa');
+  expect(wrapper.text()).toContain('5 / 3 / 1');
+  await wrapper.get('select').setValue('');
+  expect(wrapper.find('table').exists()).toBe(false);
+  expect(api.report).toHaveBeenCalledTimes(1);
 });
 
 it('keeps the assessment specific to the selected snapshot and template', async () => {

@@ -6,6 +6,7 @@ import { useAlert } from 'dashboard/composables';
 import CampaignHealth from './components/CampaignHealth.vue';
 import CampaignWizard from './components/CampaignWizard.vue';
 import CampaignReport from './components/CampaignReport.vue';
+import ReportsPanel from './components/ReportsPanel.vue';
 import CampaignPerformanceChart from './components/CampaignPerformanceChart.vue';
 import SequencePanel from './components/SequencePanel.vue';
 import SanitizedLists from './components/SanitizedLists.vue';
@@ -916,25 +917,11 @@ onMounted(fetchData);
         @use-list="openFromList"
       />
       <BlacklistPanel v-else-if="activeTab === 'blacklist'" />
-      <template v-else-if="activeTab === 'reports'">
-        <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 class="text-2xl font-semibold text-n-slate-12">
-              {{ $t('JRC_CAMPAIGNS.REPORT_LAYOUT.TITLE') }}
-            </h2>
-            <p class="mb-0 mt-1 text-sm text-n-slate-11">
-              {{ $t('JRC_CAMPAIGNS.REPORT_LAYOUT.SUBTITLE') }}
-            </p>
-          </div>
-          <button
-            type="button"
-            class="flex items-center gap-2 rounded-xl border border-n-teal-7 bg-n-background px-4 py-2.5 text-sm font-semibold text-n-teal-11 hover:bg-n-teal-2"
-            @click="exportSelected"
-          >
-            <span class="i-lucide-download size-4" />
-            {{ $t('JRC_CAMPAIGNS.EXPORT') }}
-          </button>
-        </div>
+      <ReportsPanel
+        v-else-if="activeTab === 'reports'"
+        :campaigns="campaigns"
+        @export="exportSelected"
+      >
         <section class="rounded-2xl border border-n-weak bg-n-background p-4">
           <div
             class="grid gap-3 md:grid-cols-2 xl:grid-cols-[220px_1fr_190px_auto_auto]"
@@ -1193,7 +1180,7 @@ onMounted(fetchData);
             {{ $t('JRC_CAMPAIGNS.REPORT_LAYOUT.DETAIL_HINT') }}
           </p>
         </div>
-      </template>
+      </ReportsPanel>
     </div>
 
     <CampaignWizard

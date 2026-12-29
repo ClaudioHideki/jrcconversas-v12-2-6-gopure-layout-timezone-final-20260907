@@ -3,7 +3,6 @@ import HealthHistory from './HealthHistory.vue';
 import HealthOverview from './HealthOverview.vue';
 import HealthCatalog from './HealthCatalog.vue';
 import { date, statusLabel, useHealthLabels } from './healthPresentation';
-import HealthRecipients from './HealthRecipients.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
 import api from 'dashboard/api/jrcCampaigns';
@@ -44,7 +43,6 @@ const tabs = [
   'Visão geral',
   'Números',
   'Templates',
-  'Destinatários',
   'Histórico',
   'Configurações',
 ];
@@ -119,7 +117,6 @@ const subtitles = [
   'OVERVIEW_SUB',
   'NUMBERS_SUB',
   'MODELS_SUB',
-  'RECIPIENTS_SUB',
   'HISTORY_SUB',
   'CONFIG_SUB',
 ];
@@ -434,7 +431,6 @@ onUnmounted(() => clearInterval(timer));
         @blacklist="emit('blacklist')"
         @models="switchTab('Templates', $event)"
       />
-      <HealthRecipients v-if="tab === 'Destinatários'" :campaigns="campaigns" />
       <HealthHistory
         v-if="tab === 'Histórico'"
         :data="data"

@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — JRC Conversas GoPure
 
+## 29/12 · Destinatários em Relatórios
+
+- [x] Remover a aba Destinatários da Central de Saúde e manter a consulta em Campanhas → Relatórios → Destinatários. Consultar apenas a campanha de WhatsApp selecionada, com 25 registros por página. Manter os filtros de Desempenho independentes.
+- [x] Validar localmente os 130 testes de interface de Campanhas em 20 arquivos com `vitest.campaigns.config.ts` e o ESLint dos arquivos alterados. No Chrome com dados sintéticos, conferir as cinco abas da Central, consulta, paginação, atualização, erros, ausência de registros, filtros, ação de exportação e relatório individual. Conferir a leitura em 390 e 1.240 px.
+- A mudança é local e de interface. Nenhuma alteração de backend, política de envio ou ambiente de produção.
+
 ## 29/12 · Central de Saúde do WhatsApp
 
 - [x] Separar os indicadores de Visão geral, Histórico, Templates e Números conforme as referências. Exibir a qualidade oficial, a avaliação do JRC e o motivo da indisponibilidade em campos distintos. Manter a confirmação de proteção e a retomada como ações explícitas.
