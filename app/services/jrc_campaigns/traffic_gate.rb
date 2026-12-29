@@ -42,7 +42,7 @@ class JrcCampaigns::TrafficGate
 
   def capacity_control?
     keys = %w[portfolio pilot batch spacing rest_hours] + WINDOWS.keys
-    @rules['official'] || @rules.values_at(*keys).any? { |value| value.to_i.positive? }
+    @rules['internal_guard'] || @rules['official'] || @rules.values_at(*keys).any? { |value| value.to_i.positive? }
   end
 
   def evaluate
@@ -70,6 +70,7 @@ class JrcCampaigns::TrafficGate
 
   def spacing
     seconds = @rules['spacing'].to_i
+    seconds = [seconds, 1].max if @policy.internal_signal == 'YELLOW'
     return unless seconds.positive?
 
     seconds = adjusted(seconds, :up)
@@ -82,6 +83,10 @@ class JrcCampaigns::TrafficGate
     return value unless @policy.caution?
 
     reduction = @rules['reduction'].to_i / 100.0
+    if @policy.internal_signal == 'YELLOW'
+      reduction = 0.5 if reduction.zero?
+      return (value / (1 - reduction)).ceil if direction == :up
+    end
     direction == :up ? (value * (1 + reduction)).ceil : [(value * (1 - reduction)).floor, 1].max
   end
 

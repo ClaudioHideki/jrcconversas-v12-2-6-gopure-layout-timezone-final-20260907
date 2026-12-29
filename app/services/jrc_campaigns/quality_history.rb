@@ -24,6 +24,20 @@ class JrcCampaigns::QualityHistory
   SQL
   private_constant :ACTIVITY_SQL
 
+  def self.signals(inbox)
+    now = Time.current
+    rows = ApplicationRecord.uncached { new(inbox, (now - 7.days)..now).call.fetch(:rows) }
+    rows.to_h { |row| [row.fetch('template'), signal(row)] }
+  end
+
+  def self.signal(row)
+    return 'RED' if row.fetch('errors').fetch('131050').positive?
+    return 'YELLOW' if row.fetch('failed').positive?
+    return 'UNKNOWN' if row.fetch('sent').zero?
+
+    row.fetch('delivered').positive? ? 'GREEN' : 'YELLOW'
+  end
+
   def initialize(inbox, period)
     @inbox = inbox
     @period = period

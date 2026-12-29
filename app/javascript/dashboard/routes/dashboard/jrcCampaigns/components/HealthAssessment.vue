@@ -44,6 +44,15 @@ const assessment = computed(() => {
   if (read) return 'Houve leituras';
   return 'Entregas confirmadas';
 });
+const signal = computed(() => {
+  const { sent, delivered, failed, restrictions, refusals } = totals.value;
+  if (refusals) return ['🔴 Revisão prioritária', 'text-red-700'];
+  if (restrictions || failed || (sent && !delivered))
+    return ['🟡 Atenção', 'text-amber-700'];
+  if (delivered)
+    return ['🟢 Entregas sem falhas registradas', 'text-emerald-700'];
+  return ['⚪ Sem avaliação', 'text-n-slate-11'];
+});
 const metrics = [
   ['sent', 'Envios'],
   ['delivered', 'Entregas'],
@@ -57,7 +66,8 @@ const metrics = [
 
 <template>
   <div>
-    <strong :class="totals.failed ? 'text-amber-700' : 'text-n-slate-12'">
+    <strong class="block" :class="signal[1]">{{ signal[0] }}</strong>
+    <strong>
       {{ assessment }}
     </strong>
     <details v-if="totals.sent || totals.failed" :open="expanded">

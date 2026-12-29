@@ -199,6 +199,7 @@ function recommend() {
   const next = {
     ...saved,
     monitor: true,
+    internal_guard: true,
     progressive: true,
     adaptive: true,
     pause: [...new Set([...saved.pause, 'RED'])],
@@ -268,6 +269,7 @@ const run = async (action, settings = rules.value) => {
       batch: 0,
       interval: 0,
       monitor: false,
+      internal_guard: false,
       refresh_minutes: 15,
       pilot: 0,
       progressive: false,
@@ -353,7 +355,7 @@ onUnmounted(() => clearInterval(timer));
         </p>
         <p>
           {{
-            'Monitoramento ativo, pausa no vermelho, descanso progressivo e lotes adaptativos. Limites específicos das caixas continuam valendo.'
+            'Monitoramento ativo, semáforo interno do JRC por template, pausa no vermelho, descanso progressivo e lotes adaptativos. Limites específicos das caixas continuam valendo.'
           }}
         </p>
         <p>
@@ -486,7 +488,7 @@ onUnmounted(() => clearInterval(timer));
       <template v-if="tab === 'Números' || tab === 'Templates'">
         <p class="rounded-lg bg-n-alpha-1 p-3">
           {{
-            'A Meta informa a qualidade e o status. O JRC avalia os envios do período escolhido. Essa avaliação não libera disparos. Um template aprovado pode estar sem classificação.'
+            'A Meta informa a qualidade e o status. O JRC destaca recusas em vermelho e restrições, falhas ou envios sem entrega em amarelo. O período selecionado serve para análise. A proteção automática usa sempre os últimos 7 dias por template e caixa. Confira os bloqueios em Disponibilidade. Um template aprovado pode estar sem classificação.'
           }}
         </p>
         <div class="flex flex-wrap items-center gap-2">
@@ -523,6 +525,13 @@ onUnmounted(() => clearInterval(timer));
             </button>
           </template>
         </div>
+        <p v-if="tab === 'Templates'" class="font-semibold">
+          {{
+            data.settings.internal_guard
+              ? 'Proteção automática do JRC ativa · 7 dias'
+              : 'Proteção automática do JRC desativada · Ative em Configurações'
+          }}
+        </p>
         <p v-if="!catalog.length">{{ labelFor('EMPTY') }}</p>
         <div v-if="tab === 'Templates'" class="flex flex-wrap gap-2">
           <input
@@ -608,6 +617,40 @@ onUnmounted(() => clearInterval(timer));
                   {{ unavailable ? '—' : statusLabel(model.status) }}
                 </td>
                 <td class="p-3">
+                  <strong
+                    v-if="!unavailable && model.internal_signal === 'RED'"
+                    class="block text-red-700"
+                  >
+                    {{ 'JRC · Pausa por recusa em 7 dias' }}
+                  </strong>
+                  <strong
+                    v-if="!unavailable && model.internal_signal === 'YELLOW'"
+                    class="block text-amber-700"
+                  >
+                    {{ 'JRC · Ritmo reduzido se o envio for permitido' }}
+                  </strong>
+                  <strong
+                    v-if="
+                      !unavailable &&
+                      model.availability?.startsWith(
+                        'Proteção de qualidade WhatsApp:'
+                      )
+                    "
+                    class="block text-red-700"
+                  >
+                    {{ 'Envio bloqueado pela configuração' }}
+                  </strong>
+                  <strong
+                    v-else-if="
+                      !unavailable &&
+                      model.availability?.includes(
+                        'em vermelho. Revise antes de retomar.'
+                      )
+                    "
+                    class="block text-red-700"
+                  >
+                    {{ 'Envio bloqueado por qualidade crítica' }}
+                  </strong>
                   {{
                     unavailable
                       ? 'Sem confirmação recente'
@@ -886,6 +929,15 @@ onUnmounted(() => clearInterval(timer));
           </label>
         </div>
         <p>{{ labelFor('COLORS') }}</p>
+        <label>
+          <input v-model="rules.internal_guard" type="checkbox" />
+          {{ 'Ativar proteção automática pelo semáforo do JRC' }}
+        </label>
+        <p>
+          {{
+            'Por template e caixa nos últimos 7 dias. Uma recusa (131050) pausa a campanha. Outras falhas ou envios sem nenhuma entrega reduzem o ritmo. Redução padrão de 50% quando o campo está zerado, com intervalo mínimo de 2 segundos no amarelo. As pausas da Meta e da conta continuam valendo.'
+          }}
+        </p>
         <label>
           <input v-model="rules.adaptive" type="checkbox" />
           {{ labelFor('ADAPTIVE') }}

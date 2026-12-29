@@ -26,6 +26,24 @@ RSpec.describe JrcCampaigns::DispatchStepService do
     campaign.approve!(admin, campaign.review_digest)
   end
 
+  it 'pauses a queued campaign on a refusal received after reservation without calling the provider' do
+    JrcCampaigns::HealthProfile.create!(account: account, settings: { 'internal_guard' => true })
+    first, second = JrcCampaigns::LaunchService.new(campaign).perform.recipients.order(:id).to_a
+    step = campaign.steps.first
+    service = described_class.new(recipient: second, step: step)
+    allow(service).to receive(:last_check).and_wrap_original do |method, info|
+      first.update!(metadata: first.metadata.merge('meta_error_code' => '131050'))
+      first.deliveries.create!(step: step, inbox: inbox, status: 'failed', failed_at: Time.current)
+      method.call(info)
+    end
+    expect(JrcCampaigns::TemplateRoute).not_to receive(:deliver)
+    service.perform
+    expect(service).to have_received(:last_check)
+    expect(campaign.reload.status).to eq('paused')
+    expect(campaign.last_error).to include('JRC bloqueou approved/pt_BR')
+    expect(second.reload.status).to eq('queued')
+  end
+
   it 'skips a queued contact blocked under the alternate Brazilian number during the last quality check' do
     recipient = JrcCampaigns::LaunchService.new(campaign).perform.recipients.first
     service = described_class.new(recipient: recipient, step: campaign.steps.first)

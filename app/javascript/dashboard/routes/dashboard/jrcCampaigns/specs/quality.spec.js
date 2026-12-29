@@ -126,6 +126,7 @@ it('separates phone and template quality and confirms before saving', async () =
     'save',
     expect.objectContaining({
       monitor: true,
+      internal_guard: true,
       adaptive: true,
       progressive: true,
       frequency: 1,
@@ -198,6 +199,7 @@ it('keeps the assessment specific to the selected snapshot and template', async 
       ],
     },
   });
+  expect(wrapper.text()).toContain('🔴 Revisão prioritária');
   expect(wrapper.text()).toContain('Revisar recusas');
   await click(wrapper, 'sale/pt_BR');
   const reports = wrapper.findAllComponents({ name: 'HealthAssessment' });
@@ -264,6 +266,7 @@ it('assesses historical activity without a Meta rating and ignores outdated requ
   await flushPromises();
   expect(wrapper.text()).toContain('Sem classificação');
   expect(wrapper.text()).toContain('Revisar restrições');
+  expect(wrapper.text()).toContain('🟡 Atenção');
   expect(wrapper.text()).toContain('50% dos envios');
   let resolve;
   api.healthActivity.mockImplementationOnce(
@@ -276,8 +279,42 @@ it('assesses historical activity without a Meta rating and ignores outdated requ
   await click(wrapper, '30 dias');
   resolve(result(15));
   await flushPromises();
+  expect(wrapper.text()).toContain('⚪ Sem avaliação');
   expect(wrapper.text()).toContain('Sem envios em 30 dias');
   expect(wrapper.text()).toContain('Piloto limitado');
   await click(wrapper, '24 h');
   expect(wrapper.text()).toContain('Sem dados de atividade');
+});
+
+it('shows the configured stop even without historical sends', async () => {
+  const wrapper = await open({});
+  api.health.mockResolvedValue({
+    data: {
+      settings: { monitor: true, internal_guard: true, pause: ['UNKNOWN'] },
+      alerts: [],
+      inboxes: { 1: 'Synthetic' },
+      samples: {},
+      catalog: {
+        1: {
+          fresh: true,
+          number: { color: 'GREEN' },
+          models: {
+            'sale/pt_BR': {
+              color: 'UNKNOWN',
+              status: 'APPROVED',
+              internal_signal: 'YELLOW',
+              availability: 'Proteção de qualidade WhatsApp: UNKNOWN',
+            },
+          },
+        },
+      },
+    },
+  });
+  await click(wrapper, 'JRC_CAMPAIGNS.QUALITY.REFRESH');
+  await flushPromises();
+  await click(wrapper, 'Templates');
+  await flushPromises();
+  expect(wrapper.text()).toContain('⚪ Sem avaliação');
+  expect(wrapper.text()).toContain('Ritmo reduzido se o envio for permitido');
+  expect(wrapper.text()).toContain('Envio bloqueado pela configuração');
 });

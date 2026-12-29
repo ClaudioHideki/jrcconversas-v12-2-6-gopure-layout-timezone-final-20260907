@@ -41,6 +41,40 @@ RSpec.describe 'Campaign health activity', type: :request do
     end
   end
 
+  it 'protects an unrated template independently of the dashboard period and preserves official stops' do
+    profile = JrcCampaigns::HealthProfile.create!(account: account)
+    info = { name: 'sale', lang_code: 'pt_BR' }
+    policy = -> { JrcCampaigns::QualityPolicy.new(profile.reload, inbox, info) }
+    record(10, '131050')
+    record(3, '131049')
+    expect(policy.call).not_to be_caution
+    patch path, params: { settings: { internal_guard: true } }, headers: headers, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(policy.call).to be_caution
+    expect(policy.call.reason).to be_nil
+    record(2, '131050')
+    expect(policy.call.reason).to include('JRC bloqueou sale/pt_BR')
+    expect(JrcCampaigns::QualityPolicy.new(profile, inbox, info.merge(name: 'other')).reason).to be_nil
+    profile.configure!('pause' => ['UNKNOWN'])
+    expect(policy.call.reason).to include('UNKNOWN')
+  end
+
+  it 'slows queued deliveries even with zero limits and pauses on a new refusal' do
+    JrcCampaigns::HealthProfile.create!(account: account, settings: { 'internal_guard' => true })
+    record(3, '131049')
+    first = record(4)
+    second = record(5)
+    info = { name: 'sale', lang_code: 'pt_BR' }
+    reserve = ->(item) { JrcCampaigns::TrafficGate.new(item.recipient, item, info).reserve }
+    [first, second].each { |item| item.update!(status: 'sending', sent_at: nil, read_at: nil) }
+    freeze_time do
+      expect(reserve.call(first)).to be_nil
+      expect(reserve.call(second).first).to eq(:wait)
+      record(1, '131050')
+      expect(reserve.call(second).first).to eq(:pause)
+    end
+  end
+
   it 'rejects unsupported periods' do
     get path, params: { activity_days: 90 }, headers: headers
     expect(response).to have_http_status(:unprocessable_entity)

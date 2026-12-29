@@ -64,6 +64,7 @@ class JrcCampaigns::HealthProfile < ApplicationRecord
 
     with_lock do
       flags = %w[adaptive progressive official monitor].index_with { |key| values[key] == true }
+      flags['internal_guard'] = values.fetch('internal_guard', settings['internal_guard']) == true
       data = settings.slice('notices').merge(limits, flags, 'pause' => colors, 'overrides' => overrides(values))
       update!(settings: data)
     end

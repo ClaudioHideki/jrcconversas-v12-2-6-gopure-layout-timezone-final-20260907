@@ -13,7 +13,8 @@ class Api::V1::Accounts::JrcCampaigns::HealthController < Api::V1::Accounts::Jrc
 
   def update
     profile = JrcCampaigns::HealthProfile.create_or_find_by!(account: Current.account)
-    fields = %i[idle_minutes running_minutes refresh_minutes monitor adaptive official progressive] + JrcCampaigns::HealthProfile::LIMITS.keys
+    fields = %i[idle_minutes running_minutes refresh_minutes monitor internal_guard adaptive official progressive]
+    fields += JrcCampaigns::HealthProfile::LIMITS.keys
     values = params.require(:settings).permit(*fields, pause: [], overrides: {})
     profile.configure!(values.to_h)
     show

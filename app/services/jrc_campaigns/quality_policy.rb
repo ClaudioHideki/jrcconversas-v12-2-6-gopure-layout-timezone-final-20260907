@@ -21,7 +21,8 @@ class JrcCampaigns::QualityPolicy
     end
   end
 
-  def initialize(profile, inbox, info)
+  def initialize(profile, inbox, info, signals = nil)
+    @signals = signals
     @profile = profile
     @inbox = inbox
     @key = [info[:name], info[:lang_code]].join('/')
@@ -34,8 +35,15 @@ class JrcCampaigns::QualityPolicy
     @rules['monitor'] && @profile.fresh?(@sample, @inbox) && @colors.last == 'UNKNOWN' && @sample.dig('details', @key, 'status') == 'APPROVED'
   end
 
+  def internal_signal
+    return unless @rules['internal_guard'] && @key != '/'
+
+    @signals ||= JrcCampaigns::QualityHistory.signals(@inbox)
+    @signals.fetch(@key, 'UNKNOWN')
+  end
+
   def caution?
-    @colors.include?('YELLOW')
+    @colors.include?('YELLOW') || internal_signal == 'YELLOW'
   end
 
   def reason
@@ -45,7 +53,9 @@ class JrcCampaigns::QualityPolicy
       return 'Limite oficial indisponível. Atualize a consulta à Meta.' if missing_limit?
     end
     flagged = @colors & Array(@rules['pause'])
-    "Proteção de qualidade WhatsApp: #{flagged.join(', ')}" if flagged.any?
+    return "Proteção de qualidade WhatsApp: #{flagged.join(', ')}" if flagged.any?
+
+    "JRC bloqueou #{@key} por recusa registrada nos últimos 7 dias. Revise antes de retomar." if internal_signal == 'RED'
   end
 
   private

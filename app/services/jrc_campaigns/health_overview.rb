@@ -15,6 +15,7 @@ class JrcCampaigns::HealthOverview
   private
 
   def models
+    @signals = JrcCampaigns::QualityHistory.signals(@inbox) if @profile.settings['internal_guard']
     cached = Array(@inbox.channel.message_templates).grep(Hash).map { |row| [row['name'], row['language']].join('/') }
     known = @sample.to_h.fetch('templates', {}).keys
     (known | cached).index_with { |key| reading(key) }
@@ -22,9 +23,9 @@ class JrcCampaigns::HealthOverview
 
   def reading(key)
     name, language = key.to_s.split('/', 2)
-    policy = JrcCampaigns::QualityPolicy.new(@profile, @inbox, name: name, lang_code: language)
+    policy = JrcCampaigns::QualityPolicy.new(@profile, @inbox, { name: name, lang_code: language }, @signals)
     status = current(key ? @sample.to_h.dig('details', key, 'status') : @sample.to_h['status'])
-    { color: rating(key), status: status, availability: policy.reason || availability(key, status, policy) }
+    { color: rating(key), internal_signal: policy.internal_signal, status: status, availability: policy.reason || availability(key, status, policy) }
   end
 
   def current(value)
