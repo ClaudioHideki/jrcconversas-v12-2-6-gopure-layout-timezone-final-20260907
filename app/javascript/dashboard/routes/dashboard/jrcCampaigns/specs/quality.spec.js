@@ -1,5 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from 'vue-i18n';
+import messages from 'dashboard/i18n/locale/en/jrcCampaigns.json';
 import CampaignHealth from '../components/CampaignHealth.vue';
 import api from 'dashboard/api/jrcCampaigns';
 
@@ -33,7 +35,13 @@ const open = async overrides => {
       inboxes: { 1: 'Synthetic' },
     },
   });
-  const wrapper = mount(CampaignHealth);
+  const wrapper = mount(CampaignHealth, {
+    global: {
+      plugins: [
+        createI18n({ legacy: false, locale: 'en', messages: { en: messages } }),
+      ],
+    },
+  });
   await flushPromises();
   await wrapper
     .findAll('nav button')
