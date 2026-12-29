@@ -1,4 +1,6 @@
 <script setup>
+import HealthAssessment from './HealthAssessment.vue';
+import QualityTimeline from './QualityTimeline.vue';
 import HealthRecipients from './HealthRecipients.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -94,15 +96,23 @@ const color = (sample, value, i) => {
     '⚪ Desconhecido'
   );
 };
-const bar = (point, name) => {
-  const score = name ? point.templates?.[name] : point.number;
-  const [height, backgroundColor] = {
-    GREEN: ['100%', '#078468'],
-    YELLOW: ['66%', '#c98804'],
-    RED: ['33%', '#c92943'],
-  }[score] || ['20%', '#8b94a3'];
-  return { height, backgroundColor };
-};
+const historyBox = ref('');
+const historyModel = ref({});
+const historyNames = history =>
+  [
+    ...new Set(
+      range(history).flatMap(point => Object.keys(point.templates || {}))
+    ),
+  ].sort();
+const tierLabel = value =>
+  ({
+    TIER_50: '50',
+    TIER_250: '250',
+    TIER_2K: '2.000',
+    TIER_10K: '10.000',
+    TIER_100K: '100.000',
+    TIER_UNLIMITED: 'Sem limite informado pela faixa',
+  })[value] || 'Sem informação';
 const rate = (count, total) =>
   total ? ((count / total) * 100).toFixed(1) + '%' : '—';
 const { t } = useI18n();
@@ -182,7 +192,8 @@ function recommend() {
 
 const selected = ref({});
 const picked = (history, id) =>
-  range(history).find(point => point.at === selected.value[id]) || history[0];
+  range(history).find(point => point.at === selected.value[id]) ||
+  range(history)[0];
 const activeRules = settings =>
   Object.entries(fields)
     .filter(([key]) => settings[key] > 0)
@@ -367,6 +378,11 @@ onUnmounted(() => clearInterval(timer));
         </button>
       </nav>
       <template v-if="tab === 'Visão geral'">
+        <p class="rounded-lg bg-n-alpha-1 p-3">
+          {{
+            'Listas de WhatsApp · A prévia exclui bloqueados e recusas. Antes de enviar, o JRC consulta novamente os bloqueios e aplica as regras configuradas de frequência e descanso. A avaliação interna é informativa.'
+          }}
+        </p>
         <div class="grid gap-3 md:grid-cols-3">
           <button
             v-for="[name, count] in [
@@ -437,6 +453,11 @@ onUnmounted(() => clearInterval(timer));
         </details>
       </template>
       <template v-if="tab === 'Números' || tab === 'Templates'">
+        <p class="rounded-lg bg-n-alpha-1 p-3">
+          {{
+            'A Meta informa a qualidade e o status. O JRC mostra sinais das 24 horas anteriores à consulta, sem autorizar envios. Um template aprovado pode estar sem classificação.'
+          }}
+        </p>
         <p v-if="!catalog.length">{{ labelFor('EMPTY') }}</p>
         <div v-if="tab === 'Templates'" class="flex flex-wrap gap-2">
           <input
@@ -459,7 +480,8 @@ onUnmounted(() => clearInterval(timer));
                 <th
                   v-for="title in [
                     tab === 'Números' ? 'Número e caixa' : 'Template e caixa',
-                    'Qualidade',
+                    'Qualidade oficial da Meta',
+                    'Avaliação interna do JRC',
                     'Status na Meta',
                     'Disponibilidade',
                     'Última consulta (Brasília)',
@@ -488,7 +510,23 @@ onUnmounted(() => clearInterval(timer));
                   <div>{{ data.inboxes[id] }}</div>
                 </td>
                 <td class="p-3">
-                  {{ unavailable ? 'Sem conexão' : rating(id, model) }}
+                  {{
+                    unavailable
+                      ? 'Sem conexão'
+                      : !data.catalog[id].fresh && model.color !== 'RED'
+                        ? 'Sem leitura recente'
+                        : model.color === 'UNKNOWN'
+                          ? 'Sem classificação'
+                          : rating(id, model)
+                  }}
+                </td>
+                <td class="p-3">
+                  <HealthAssessment
+                    v-if="!unavailable && data.catalog[id].fresh"
+                    :activity="data.samples[id]?.[0]?.activity"
+                    :model="tab === 'Templates' ? name : ''"
+                  />
+                  <span v-else>{{ 'Aguardando atualização' }}</span>
                 </td>
                 <td class="p-3">
                   {{ unavailable ? '—' : statusLabel(model.status) }}
@@ -523,6 +561,15 @@ onUnmounted(() => clearInterval(timer));
       </template>
       <HealthRecipients v-if="tab === 'Destinatários'" :campaigns="campaigns" />
       <template v-if="tab === 'Histórico'">
+        <label>
+          {{ 'Número de envio' }}
+          <select v-model="historyBox">
+            <option value="">{{ 'Todos os números' }}</option>
+            <option v-for="(_, id) in data.samples" :key="id" :value="id">
+              {{ data.inboxes[id] || 'Caixa removida' }}
+            </option>
+          </select>
+        </label>
         <div class="my-3 flex flex-wrap gap-2">
           <button
             v-for="n in [7, 15, 30]"
@@ -534,6 +581,7 @@ onUnmounted(() => clearInterval(timer));
             @click="
               days = n;
               selected = {};
+              historyModel = {};
             "
           >
             {{ n }} {{ dayLabel }}
@@ -542,46 +590,60 @@ onUnmounted(() => clearInterval(timer));
         <p v-if="!Object.keys(data.samples).length">{{ labelFor('EMPTY') }}</p>
         <section
           v-for="(history, id) in data.samples"
+          v-show="!historyBox || historyBox === id"
           :key="id"
-          class="rounded-lg border border-n-weak p-3"
+          class="min-w-0 rounded-lg border border-n-weak p-3"
         >
           <strong>{{ data.inboxes[id] || 'Caixa removida' }}</strong>
-          <div
-            class="my-2 flex h-8 items-end gap-1 overflow-x-auto"
-            :aria-label="labelFor('NUMBER_HISTORY')"
+          <p v-if="!range(history).length">
+            {{ '⚪ Desconhecido · '
+            }}{{ history[0]?.reason || 'Sem consulta válida no período.' }}
+          </p>
+
+          <p
+            v-if="history[0]?.error && range(history).length"
+            class="text-amber-700"
           >
-            <button
-              v-for="(point, i) in range(history)"
-              :key="point.at"
-              type="button"
-              class="w-3 shrink-0 rounded-t"
-              :style="bar(point)"
-              :title="
-                date(point.at) + ' · ' + color(point, point.number, i + 1)
-              "
-              @click="selected[id] = point.at"
-            />
-          </div>
+            {{ 'A última consulta falhou. Mostrando leituras anteriores.' }}
+            {{ history[0].reason }}
+          </p>
+          <p>{{ 'Qualidade oficial da Meta · Número' }}</p>
+          <p v-if="range(history).length" class="text-xs">
+            {{ '🟢 Saudável · 🟡 Atenção · 🔴 Crítico · ⚪ Sem classificação' }}
+          </p>
+          <p>
+            {{
+              'Cada faixa representa uma consulta, da mais antiga para a mais recente. Selecione uma faixa para ver os dados daquele horário.'
+            }}
+          </p>
+          <QualityTimeline
+            :history="range(history)"
+            :selected="picked(history, id)?.at"
+            @select="selected[id] = $event"
+          />
           <select
             v-model="selected[id]"
             :aria-label="labelFor('NUMBER_HISTORY')"
           >
             <option :value="undefined">{{ labelFor('LATEST') }}</option>
             <option
-              v-for="(sample, i) in range(history)"
+              v-for="sample in range(history)"
               :key="sample.at"
               :value="sample.at"
             >
-              {{ date(sample.at) }} · {{ color(sample, sample.number, i) }}
+              {{ date(sample.at) }} · {{ color(sample, sample.number, true) }}
             </option>
           </select>
-          <div v-for="sample in [picked(history, id)]" :key="sample.at">
+          <div
+            v-for="sample in range(history).length ? [picked(history, id)] : []"
+            :key="sample.at"
+          >
             <p>
               {{ labelFor('NUMBER') }}
-              {{ color(sample, sample.number, sample !== history[0]) }} ·
-              {{ sample.phone_id }} · {{ statusLabel(sample.status) }} ·
-              {{ date(sample.at) }} {{ labelFor('ZONE') }} ·
-              {{ labelFor('TIER') }} {{ sample.tier || 'Sem informação' }}
+              {{ color(sample, sample.number, true) }} ·
+              {{ statusLabel(sample.status) }} · {{ date(sample.at) }}
+              {{ labelFor('ZONE') }} · {{ labelFor('TIER') }}
+              {{ tierLabel(sample.tier) }}
             </p>
             <p
               v-if="sample === history[0] && expired(sample)"
@@ -589,33 +651,75 @@ onUnmounted(() => clearInterval(timer));
             >
               {{ sample.reason || labelFor('ERROR') }}
             </p>
+
+            <h3 class="mt-4 font-semibold">
+              {{ 'Avaliação interna do JRC · Número' }}
+            </h3>
+            <HealthAssessment expanded :activity="sample.activity" />
             <div
-              v-for="(score, name) in sample.templates"
-              :key="name"
-              class="my-2 border-t border-n-weak pt-2"
+              v-if="historyNames(history).length"
+              class="mt-4 border-t border-n-weak pt-3"
             >
-              <div
-                class="flex h-6 items-end gap-1 overflow-x-auto"
-                :aria-label="name"
-              >
-                <button
-                  v-for="(point, i) in range(history)"
-                  v-show="point.templates?.[name]"
-                  :key="point.at"
-                  type="button"
-                  class="w-3 shrink-0 rounded-t"
-                  :style="bar(point, name)"
-                  :title="
-                    date(point.at) +
-                    ' · ' +
-                    color(point, point.templates?.[name], i + 1)
-                  "
-                  @click="selected[id] = point.at"
+              <label>
+                {{ 'Histórico por template' }}
+                <select v-model="historyModel[id]">
+                  <option :value="undefined">
+                    {{ 'Todos os templates da leitura' }}
+                  </option>
+                  <option
+                    v-for="name in historyNames(history)"
+                    :key="name"
+                    :value="name"
+                  >
+                    {{ name }}
+                  </option>
+                </select>
+              </label>
+              <div v-if="historyModel[id]">
+                <strong>{{ 'Qualidade oficial da Meta · Template' }}</strong>
+                <QualityTimeline
+                  :history="range(history)"
+                  :model="historyModel[id]"
+                  :selected="sample.at"
+                  @select="selected[id] = $event"
+                />
+                <p v-if="!sample.templates?.[historyModel[id]]">
+                  {{
+                    'Template sem leitura neste horário. Selecione outra consulta.'
+                  }}
+                </p>
+                <h3 class="font-semibold">
+                  {{ 'Avaliação interna do JRC · Template' }}
+                </h3>
+                <HealthAssessment
+                  expanded
+                  :activity="sample.activity"
+                  :model="historyModel[id]"
                 />
               </div>
-              {{ name }} · {{ statusLabel(sample.details?.[name]?.category) }} ·
-              {{ statusLabel(sample.details?.[name]?.status) }} ·
-              {{ color(sample, score, sample !== history[0]) }}
+              <div
+                v-for="(score, name) in sample.templates"
+                v-show="!historyModel[id] || historyModel[id] === name"
+                :key="name"
+                class="my-2 flex flex-wrap justify-between gap-2 border-t border-n-weak pt-2"
+              >
+                <button
+                  type="button"
+                  class="text-n-blue-11"
+                  @click="historyModel[id] = name"
+                >
+                  {{ name }}
+                </button>
+                <span>
+                  {{ statusLabel(sample.details?.[name]?.category) }} ·
+                  {{ statusLabel(sample.details?.[name]?.status) }} ·
+                  {{
+                    score === 'UNKNOWN'
+                      ? '⚪ Sem classificação'
+                      : color(sample, score, true)
+                  }}
+                </span>
+              </div>
             </div>
             <details v-if="sample.activity">
               <summary>{{ labelFor('ACTIVITY') }}</summary>

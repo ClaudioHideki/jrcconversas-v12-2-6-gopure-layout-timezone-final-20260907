@@ -169,3 +169,42 @@ it('loads only the selected WhatsApp report and separates blocks from restrictio
   expect(wrapper.text()).toContain('Bloqueado');
   expect(wrapper.text()).toContain('Restrições recentes · 2');
 });
+
+it('keeps the assessment specific to the selected snapshot and template', async () => {
+  const wrapper = await open({
+    templates: { 'sale/pt_BR': 'UNKNOWN', 'other/pt_BR': 'GREEN' },
+    activity: {
+      active: [],
+      rows: [
+        {
+          campaign: 1,
+          template: 'sale/pt_BR',
+          sent: 5,
+          failed: 1,
+          errors: { 131049: 1 },
+        },
+        {
+          campaign: 1,
+          template: 'other/pt_BR',
+          sent: 3,
+          failed: 1,
+          errors: { 131050: 1 },
+        },
+      ],
+    },
+  });
+  expect(wrapper.text()).toContain('Revisar recusas');
+  await click(wrapper, 'sale/pt_BR');
+  const reports = wrapper.findAllComponents({ name: 'HealthAssessment' });
+  expect(reports).toHaveLength(2);
+  expect(reports[1].text()).toContain('Revisar restrições');
+  expect(reports[1].text()).not.toContain('Revisar recusas');
+  expect(wrapper.text()).toContain('Sem classificação');
+  expect(wrapper.findAll('button[title]')).toHaveLength(2);
+  expect(wrapper.emitted('update')[0][0].indicator).toBe('🔴');
+});
+it('keeps missing activity separate from an empty observation', async () => {
+  const wrapper = await open({});
+  expect(wrapper.text()).toContain('Sem dados de atividade');
+  expect(wrapper.text()).not.toContain('Sem envios em 24 h');
+});

@@ -37,10 +37,10 @@ module JrcCampaigns::DispatchProviders
 
     decision = check_traffic(delivery, template_info)
     return handle_limit(delivery, *decision) if decision
-    return if defer_or_skip_promotion(delivery)
 
     deadline = last_check(template_info)
     return handle_limit(delivery, *deadline) if deadline
+    return if ApplicationRecord.uncached { defer_or_skip_promotion(delivery) }
 
     deliver_template(channel, template_info)
   rescue ActiveRecord::RecordNotFound => e
@@ -91,7 +91,7 @@ module JrcCampaigns::DispatchProviders
 
     decision = check_traffic(delivery, {})
     return handle_limit(delivery, *decision) if decision
-    return if defer_or_skip_promotion(delivery)
+    return if ApplicationRecord.uncached { defer_or_skip_promotion(delivery) }
 
     @provider_attempted = true
     external_id = channel.send_message(recipient.phone_number, proxy)
