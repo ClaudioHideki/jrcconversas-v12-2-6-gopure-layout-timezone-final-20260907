@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — JRC Conversas GoPure
 
+## 29/12 · Central de Saúde do WhatsApp
+
+- [x] Separar os indicadores de Visão geral, Histórico, Templates e Números conforme as referências. Exibir a qualidade oficial, a avaliação do JRC e o motivo da indisponibilidade em campos distintos. Manter a confirmação de proteção e a retomada como ações explícitas.
+- [x] Validar a interface local com 130 testes de Campanhas em 20 arquivos. No Chrome, conferir navegação, filtros, seleção de leitura, consulta de indicadores, perda de conexão e leituras antigas com dados sintéticos. Verificar larguras de 390, 980 e 1.240 px.
+- [ ] Conferir a integração visual no painel completo de homologação. A validação local usou a Central isolada e respostas simuladas. Não houve consulta real à Meta nem alteração de políticas de envio.
+
 ## 28/12 · Ajuste da caixa Construtora
 
 - [x] Restaurar os dois filtros originais e o agrupamento único de WhatsApp. A seção adicional Construtora recebe as conversas abertas e pendentes da caixa autorizada, incluindo as novas ainda sem responsável.

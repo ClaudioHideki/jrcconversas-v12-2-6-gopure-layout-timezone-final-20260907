@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import CampaignHealth from '../components/CampaignHealth.vue';
 import api from 'dashboard/api/jrcCampaigns';
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }));
 vi.mock('dashboard/api/jrcCampaigns', () => ({
   default: { health: vi.fn(), healthActivity: vi.fn() },
 }));
@@ -152,8 +151,8 @@ it('loads only the selected WhatsApp report and separates blocks from restrictio
     data: {
       pagination: { page: 1, pages: 1, total: 2 },
       recipients: [
-        { id: 1, phone_number: '1' },
-        { id: 2, phone_number: '2' },
+        { id: 1, phone_number: '1', status: 'failed' },
+        { id: 2, phone_number: '2', status: 'sent' },
       ],
       insights: {
         rows: [
@@ -239,7 +238,7 @@ it('assesses historical activity without a Meta rating and ignores outdated requ
       },
     },
   });
-  await click(wrapper, 'JRC_CAMPAIGNS.QUALITY.REFRESH');
+  await click(wrapper, 'Consultar Meta agora');
   await flushPromises();
   const result = days => ({
     data: {
@@ -275,14 +274,15 @@ it('assesses historical activity without a Meta rating and ignores outdated requ
         resolve = done;
       })
   );
-  await click(wrapper, '15 dias');
-  await click(wrapper, '30 dias');
+  const period = wrapper.get('select[aria-label="Período da avaliação JRC"]');
+  await period.setValue('15');
+  await period.setValue('30');
   resolve(result(15));
   await flushPromises();
   expect(wrapper.text()).toContain('⚪ Sem avaliação');
   expect(wrapper.text()).toContain('Sem envios em 30 dias');
   expect(wrapper.text()).toContain('Piloto limitado');
-  await click(wrapper, '24 h');
+  await period.setValue('1');
   expect(wrapper.text()).toContain('Sem dados de atividade');
 });
 
@@ -310,7 +310,7 @@ it('shows the configured stop even without historical sends', async () => {
       },
     },
   });
-  await click(wrapper, 'JRC_CAMPAIGNS.QUALITY.REFRESH');
+  await click(wrapper, 'Consultar Meta agora');
   await flushPromises();
   await click(wrapper, 'Templates');
   await flushPromises();

@@ -1,4 +1,5 @@
 <script setup>
+import { totalsFor, riskFor, ink } from './healthPresentation';
 import { computed } from 'vue';
 const props = defineProps({
   activity: { type: Object, default: null },
@@ -9,28 +10,7 @@ const props = defineProps({
 const period = computed(() =>
   props.days === 1 ? '24 h' : props.days + ' dias'
 );
-const totals = computed(() => {
-  const result = {
-    sent: 0,
-    delivered: 0,
-    read: 0,
-    replied: 0,
-    failed: 0,
-    restrictions: 0,
-    refusals: 0,
-  };
-  if (props.activity?.rows) {
-    props.activity.rows.forEach(row => {
-      if (props.model && row.template !== props.model) return;
-      ['sent', 'delivered', 'read', 'replied', 'failed'].forEach(key => {
-        result[key] += row[key] || 0;
-      });
-      result.restrictions += row.errors?.['131049'] || 0;
-      result.refusals += row.errors?.['131050'] || 0;
-    });
-  }
-  return result;
-});
+const totals = computed(() => totalsFor(props.activity, props.model));
 const assessment = computed(() => {
   const { sent, delivered, read, replied, failed, restrictions, refusals } =
     totals.value;
@@ -44,15 +24,13 @@ const assessment = computed(() => {
   if (read) return 'Houve leituras';
   return 'Entregas confirmadas';
 });
-const signal = computed(() => {
-  const { sent, delivered, failed, restrictions, refusals } = totals.value;
-  if (refusals) return ['🔴 Revisão prioritária', 'text-red-700'];
-  if (restrictions || failed || (sent && !delivered))
-    return ['🟡 Atenção', 'text-amber-700'];
-  if (delivered)
-    return ['🟢 Entregas sem falhas registradas', 'text-emerald-700'];
-  return ['⚪ Sem avaliação', 'text-n-slate-11'];
-});
+const signal = computed(() => riskFor(totals.value));
+const signals = {
+  RED: '🔴 Revisão prioritária',
+  YELLOW: '🟡 Atenção',
+  GREEN: '🟢 Entregas sem falhas registradas',
+  UNKNOWN: '⚪ Sem avaliação',
+};
 const metrics = [
   ['sent', 'Envios'],
   ['delivered', 'Entregas'],
@@ -66,7 +44,7 @@ const metrics = [
 
 <template>
   <div>
-    <strong class="block" :class="signal[1]">{{ signal[0] }}</strong>
+    <strong class="block" :class="ink[signal]">{{ signals[signal] }}</strong>
     <strong>
       {{ assessment }}
     </strong>

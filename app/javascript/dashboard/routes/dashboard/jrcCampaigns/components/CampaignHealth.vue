@@ -1,28 +1,21 @@
 <script setup>
-import HealthAssessment from './HealthAssessment.vue';
-import QualityTimeline from './QualityTimeline.vue';
+import HealthHistory from './HealthHistory.vue';
+import HealthOverview from './HealthOverview.vue';
+import HealthCatalog from './HealthCatalog.vue';
+import { date, statusLabel, useHealthLabels } from './healthPresentation';
 import HealthRecipients from './HealthRecipients.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useI18n } from 'vue-i18n';
+
 import api from 'dashboard/api/jrcCampaigns';
 
 defineProps({ campaigns: { type: Array, default: () => [] } });
-const emit = defineEmits(['action', 'update']);
+const emit = defineEmits(['action', 'update', 'blacklist', 'report']);
 const now = ref(Date.now());
-const days = ref(7);
-const dayLabel = 'dias';
 const cadenceFields = {
   idle_minutes: 'Sem campanha ativa',
   refresh_minutes: 'Campanha na próxima hora',
   running_minutes: 'Campanha em andamento',
 };
-const range = history =>
-  history.filter(
-    point =>
-      !point.error &&
-      point.at * 1000 >= now.value - days.value * 86400000 &&
-      point.at * 1000 <= now.value + 60000
-  );
 const badge = result => {
   const all = Object.values(result.catalog || {}).flatMap(box => [
     box.number,
@@ -55,7 +48,7 @@ const tabs = [
   'Histórico',
   'Configurações',
 ];
-const alertsPanel = ref(null);
+
 const tab = ref(tabs[0]);
 const assessmentDays = ref(7);
 const historyResult = ref(null);
@@ -87,66 +80,14 @@ const loadActivity = async () => {
 };
 watch([tab, assessmentDays], loadActivity);
 
-const searchLabel = 'Buscar template';
-const boxLabel = 'Filtrar por número';
-const filter = ref('');
-const boxFilter = ref('');
-const statusLabel = value =>
-  ({
-    UNKNOWN: 'Sem classificação',
-    CONNECTED: 'Conectado',
-    DISCONNECTED: 'Desconectado',
-    BANNED: 'Banido',
-    APPROVED: 'Aprovado',
-    PAUSED: 'Pausado',
-    DISABLED: 'Desativado',
-    REJECTED: 'Rejeitado',
-    PENDING: 'Em análise',
-    GREEN: 'Verde',
-    RED: 'Vermelho',
-    YELLOW: 'Amarelo',
-    MARKETING: 'Marketing',
-    UTILITY: 'Utilidade',
-    AUTHENTICATION: 'Autenticação',
-  })[value] ||
-  value ||
-  'Sem informação';
 const unavailable = ref(false);
-
-const expired = sample =>
-  unavailable.value ||
-  sample.error ||
-  now.value / 1000 - sample.at > 1800 ||
-  sample.at > now.value / 1000 + 60;
-const color = (sample, value, i) => {
-  if (value === 'RED') return '🔴 Crítico';
-  if (!i && expired(sample)) return '⚪ Desconhecido';
-  return (
-    { GREEN: '🟢 Saudável', YELLOW: '🟡 Atenção', RED: '🔴 Crítico' }[value] ||
-    '⚪ Desconhecido'
-  );
-};
-const historyBox = ref('');
-const historyModel = ref({});
-const historyNames = history =>
-  [
-    ...new Set(
-      range(history).flatMap(point => Object.keys(point.templates || {}))
-    ),
-  ].sort();
-const tierLabel = value =>
-  ({
-    TIER_50: '50',
-    TIER_250: '250',
-    TIER_2K: '2.000',
-    TIER_10K: '10.000',
-    TIER_100K: '100.000',
-    TIER_UNLIMITED: 'Sem limite informado pela faixa',
-  })[value] || 'Sem informação';
-const rate = (count, total) =>
-  total ? ((count / total) * 100).toFixed(1) + '%' : '—';
-const { t } = useI18n();
-const labelFor = key => t('JRC_CAMPAIGNS.QUALITY.' + key);
+const labelFor = useHealthLabels();
+const initialBox = ref('');
+const isCatalog = computed(() => ['Números', 'Templates'].includes(tab.value));
+function switchTab(key, box = '') {
+  initialBox.value = box;
+  tab.value = key;
+}
 const data = ref(null);
 const busy = ref(false);
 const note = ref('');
@@ -167,32 +108,26 @@ const fields = {
   rest_hours: 'Descanso mínimo por contato (h)',
 };
 const rules = ref({});
-const catalog = computed(() => Object.entries(data.value?.catalog || {}));
-const models = computed(() =>
-  catalog.value.flatMap(([id, box]) =>
-    Object.entries(box.models).map(([name, model]) => ({ id, name, model }))
+
+const lastSync = computed(() =>
+  Math.max(
+    0,
+    ...Object.values(data.value.samples).map(history => history[0]?.at || 0)
   )
 );
-const visibleModels = computed(() =>
-  models.value.filter(
-    ({ id, name }) =>
-      (!boxFilter.value || id === boxFilter.value) &&
-      name.toLowerCase().includes(filter.value.trim().toLowerCase())
-  )
-);
-const rating = (id, row) =>
-  color(data.value.samples[id]?.[0] || { error: true }, row.color, 0);
+const subtitles = [
+  'OVERVIEW_SUB',
+  'NUMBERS_SUB',
+  'MODELS_SUB',
+  'RECIPIENTS_SUB',
+  'HISTORY_SUB',
+  'CONFIG_SUB',
+];
 const proposal = ref(null);
 const baseline = ref('');
 const changedElsewhere = computed(
   () => data.value && baseline.value !== JSON.stringify(data.value.settings)
 );
-const explain = message =>
-  message?.replace(
-    /\b(RED|GREEN|YELLOW|UNKNOWN|PAUSED|DISABLED|REJECTED|DISCONNECTED|BANNED)\b/g,
-    statusLabel
-  );
-
 function recommend() {
   const saved = rules.value;
   const batch = Math.min(saved.batch || 150, 150);
@@ -221,18 +156,10 @@ function recommend() {
   proposal.value = next;
 }
 
-const selected = ref({});
-const picked = (history, id) =>
-  range(history).find(point => point.at === selected.value[id]) ||
-  range(history)[0];
 const activeRules = settings =>
   Object.entries(fields)
     .filter(([key]) => settings[key] > 0)
     .map(([key, label]) => label + ' · ' + settings[key]);
-const date = at =>
-  new Date(at * 1000).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-  });
 const run = async (action, settings = rules.value) => {
   if (busy.value || (action === 'save' && changedElsewhere.value)) return;
   busy.value = true;
@@ -276,7 +203,7 @@ const run = async (action, settings = rules.value) => {
       pause: [],
       ...JSON.parse(JSON.stringify(response.data.settings)),
     };
-    selected.value = {};
+
     if (action === 'save') {
       proposal.value = null;
       note.value = 'Configuração salva.';
@@ -302,48 +229,109 @@ onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
-  <section class="mb-4 rounded-xl border border-n-weak p-4">
-    <h2 class="text-lg font-semibold">{{ labelFor('TITLE') }}</h2>
-    <p role="status">{{ busy ? 'Consultando…' : note }}</p>
-    <div v-if="data" class="mt-3 grid min-w-0 grid-cols-1 gap-3">
+  <section class="mb-5 min-w-0 text-sm text-n-slate-12">
+    <p v-if="!data || note" class="mb-2" role="status">
+      {{ busy ? labelFor('BUSY') : note }}
+    </p>
+    <div
+      v-if="data"
+      class="grid min-w-0 grid-cols-1"
+      :class="isCatalog ? 'gap-3' : 'gap-4'"
+    >
+      <header class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <span
+            v-if="isCatalog"
+            class="i-ri-whatsapp-line size-9 shrink-0 text-emerald-600"
+          />
+          <div>
+            <h2
+              class="text-2xl font-bold tracking-tight"
+              :class="!isCatalog && 'lg:text-3xl'"
+            >
+              {{ labelFor('TITLE') }}
+            </h2>
+            <p class="mt-0.5 text-n-slate-11">
+              {{ labelFor(subtitles[tabs.indexOf(tab)]) }}
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span
+            v-if="!isCatalog || unavailable || !data.settings.monitor"
+            class="inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold"
+            :class="
+              !unavailable && data.settings.monitor
+                ? 'bg-emerald-50 text-emerald-900'
+                : 'bg-amber-50 text-amber-900'
+            "
+          >
+            <span
+              class="size-2.5 rounded-full"
+              :class="
+                !unavailable && data.settings.monitor
+                  ? 'bg-emerald-500'
+                  : 'bg-amber-500'
+              "
+            />
+            {{
+              unavailable
+                ? labelFor('NO_CONNECTION')
+                : labelFor(data.settings.monitor ? 'MONITOR_ON' : 'MONITOR_OFF')
+            }}
+            <span v-if="tab === 'Histórico'">
+              · {{ data.blocked }} {{ labelFor('BLOCK_COUNT') }}
+            </span>
+          </span>
+          <span
+            v-else-if="tab === 'Números' && lastSync"
+            class="text-xs text-n-slate-11"
+          >
+            {{ labelFor('LAST_SYNC') }} · {{ date(lastSync) }}
+            {{ labelFor('ZONE') }}
+          </span>
+          <button
+            type="button"
+            class="flex items-center gap-2 rounded-lg border border-emerald-700 px-3 py-2 font-semibold text-emerald-800 shadow-sm hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950"
+            :disabled="busy"
+            :class="
+              tab === 'Histórico' &&
+              'bg-emerald-800 !text-white hover:!bg-emerald-900'
+            "
+            @click="run('refresh')"
+          >
+            <span
+              class="i-lucide-refresh-cw size-4"
+              :class="busy && 'animate-spin'"
+            />
+            {{ labelFor('REFRESH') }}
+          </button>
+          <button
+            v-if="isCatalog"
+            type="button"
+            class="flex items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 font-semibold text-white shadow-sm hover:bg-emerald-900"
+            @click="switchTab('Configurações')"
+          >
+            <span class="i-lucide-shield-check size-4" />
+            {{ labelFor('CONFIGURE') }}
+          </button>
+          <button
+            v-else-if="tab !== 'Histórico'"
+            type="button"
+            class="flex items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 font-semibold text-white shadow-sm hover:bg-emerald-900 disabled:opacity-50"
+            :disabled="busy || unavailable || changedElsewhere"
+            @click="recommend"
+          >
+            <span class="i-lucide-shield-check size-4" />
+            {{ labelFor('RECOMMEND') }}
+          </button>
+        </div>
+      </header>
       <p v-if="changedElsewhere" role="alert">
         {{
           'As regras foram alteradas em outra sessão. Recarregue a página antes de salvar.'
         }}
       </p>
-      <div>
-        {{ labelFor('BLOCKS') }} {{ data.blocked }}
-        <button
-          type="button"
-          class="text-n-blue-11"
-          :disabled="busy"
-          @click="run('refresh')"
-        >
-          {{ labelFor('REFRESH') }}
-        </button>
-      </div>
-
-      <div
-        class="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-n-alpha-1 p-3"
-      >
-        <strong>
-          {{
-            unavailable
-              ? 'Sem conexão com o servidor'
-              : data.settings.monitor
-                ? 'Monitoramento ativo'
-                : 'Monitoramento desativado'
-          }}
-        </strong>
-        <button
-          type="button"
-          class="rounded-lg bg-emerald-700 px-4 py-2 text-white"
-          :disabled="busy || unavailable || changedElsewhere"
-          @click="recommend"
-        >
-          {{ 'Ativar proteção recomendada' }}
-        </button>
-      </div>
       <section v-if="proposal" class="rounded-lg border border-n-weak p-4">
         <h3 class="font-semibold">
           {{ 'Revisar proteção para toda a conta' }}
@@ -397,484 +385,62 @@ onUnmounted(() => clearInterval(timer));
           {{ 'Cancelar' }}
         </button>
       </section>
-      <nav class="flex flex-wrap gap-2 border-b border-n-weak pb-2">
+
+      <nav class="flex min-w-0 gap-1 overflow-x-auto border-b border-n-weak">
         <button
           v-for="name in tabs"
           :key="name"
           type="button"
-          class="rounded-lg px-3 py-2 font-medium"
+          class="shrink-0 border-b-[3px] px-3 py-2.5 font-medium transition-colors hover:text-emerald-700 sm:px-4"
           :aria-pressed="tab === name"
-          :class="tab === name ? 'bg-emerald-700 text-white' : 'bg-n-alpha-1'"
-          @click="tab = name"
+          :class="
+            tab === name
+              ? isCatalog
+                ? 'mb-1 rounded-lg border-emerald-700 bg-emerald-700 !font-semibold text-white hover:text-white'
+                : 'border-emerald-700 !font-bold text-emerald-800 dark:text-emerald-300'
+              : 'border-transparent'
+          "
+          @click="switchTab(name)"
         >
           {{ name }}
         </button>
       </nav>
-      <template v-if="tab === 'Visão geral'">
-        <p class="rounded-lg bg-n-alpha-1 p-3">
-          {{
-            'Listas de WhatsApp · A prévia exclui bloqueados e recusas. Antes de enviar, o JRC consulta novamente os bloqueios e aplica as regras configuradas de frequência e descanso. A avaliação interna é informativa.'
-          }}
-        </p>
-        <div class="grid gap-3 md:grid-cols-3">
-          <button
-            v-for="[name, count] in [
-              ['Números', catalog.length],
-              ['Templates', models.length],
-              ['Alertas', data.alerts?.length || 0],
-            ]"
-            :key="name"
-            type="button"
-            class="rounded-lg border border-n-weak p-4 text-left"
-            @click="
-              name === 'Alertas' ? (alertsPanel.open = true) : (tab = name)
-            "
-          >
-            {{ name }}
-            <strong class="block text-2xl">{{ count }}</strong>
-          </button>
-        </div>
-        <section
-          v-for="item in campaigns.filter(c =>
-            ['running', 'paused'].includes(c.status)
-          )"
-          :key="item.id"
-        >
-          <strong>#{{ item.id }} · {{ item.name }}</strong>
-          {{ explain(item.last_error) }}
-          <button
-            type="button"
-            class="ml-2 text-n-blue-11"
-            @click="
-              $emit(
-                'action',
-                item,
-                item.status === 'running' ? 'pause' : 'resume'
-              )
-            "
-          >
-            {{
-              item.status === 'running'
-                ? 'Pausar campanha'
-                : 'Retomar após revisão'
-            }}
-          </button>
-        </section>
-        <div class="rounded-lg bg-n-alpha-1 p-2">
-          <strong>{{ labelFor('SAVED') }}</strong>
-          <p v-for="item in activeRules(data.settings)" :key="item">
-            {{ item }}
-          </p>
-          <p v-if="!activeRules(data.settings).length">
-            {{ labelFor('NO_LIMITS') }}
-          </p>
-          <p>
-            {{ labelFor('REST') }} ·
-            {{ data.settings.progressive ? 'Ativo' : 'Desativado' }}
-          </p>
-          <p>
-            {{ labelFor('ADAPTIVE') }} ·
-            {{ data.settings.adaptive ? 'Ativo' : 'Desativado' }}
-          </p>
-        </div>
-        <details ref="alertsPanel">
-          <summary>{{ labelFor('ALERTS') }}</summary>
-          <p v-if="!data.alerts?.length">{{ 'Sem alertas recentes.' }}</p>
-          <p v-for="([id, at, reason], i) in data.alerts" :key="i">
-            {{ id }} · {{ date(Date.parse(at) / 1000) }} · {{ explain(reason) }}
-          </p>
-        </details>
-      </template>
-      <template v-if="tab === 'Números' || tab === 'Templates'">
-        <p class="rounded-lg bg-n-alpha-1 p-3">
-          {{
-            'A Meta informa a qualidade e o status. O JRC destaca recusas em vermelho e restrições, falhas ou envios sem entrega em amarelo. O período selecionado serve para análise. A proteção automática usa sempre os últimos 7 dias por template e caixa. Confira os bloqueios em Disponibilidade. Um template aprovado pode estar sem classificação.'
-          }}
-        </p>
-        <div class="flex flex-wrap items-center gap-2">
-          <strong>{{ 'Avaliação do JRC' }}</strong>
-          <button
-            v-for="n in [1, 7, 15, 30]"
-            :key="n"
-            type="button"
-            class="rounded-md px-3 py-1"
-            :class="
-              assessmentDays === n
-                ? 'bg-emerald-700 text-white'
-                : 'bg-n-alpha-1'
-            "
-            :aria-pressed="assessmentDays === n"
-            @click="assessmentDays = n"
-          >
-            {{ n === 1 ? '24 h' : n + ' dias' }}
-          </button>
-          <span v-if="assessmentDays === 1">
-            {{ '24 horas anteriores à última consulta da Meta' }}
-          </span>
-          <template v-else>
-            <span aria-live="polite">
-              {{
-                historyMessage ||
-                (historyResult
-                  ? 'Até ' + date(historyResult.at) + ' (Brasília)'
-                  : '')
-              }}
-            </span>
-            <button type="button" class="text-n-blue-11" @click="loadActivity">
-              {{ 'Atualizar avaliação' }}
-            </button>
-          </template>
-        </div>
-        <p v-if="tab === 'Templates'" class="font-semibold">
-          {{
-            data.settings.internal_guard
-              ? 'Proteção automática do JRC ativa · 7 dias'
-              : 'Proteção automática do JRC desativada · Ative em Configurações'
-          }}
-        </p>
-        <p v-if="!catalog.length">{{ labelFor('EMPTY') }}</p>
-        <div v-if="tab === 'Templates'" class="flex flex-wrap gap-2">
-          <input
-            v-model="filter"
-            type="search"
-            :placeholder="searchLabel"
-            :aria-label="searchLabel"
-          />
-          <select v-model="boxFilter" :aria-label="boxLabel">
-            <option value="">{{ 'Todos os números' }}</option>
-            <option v-for="[id, box] in catalog" :key="id" :value="id">
-              {{ data.inboxes[id] }} · {{ box.phone }}
-            </option>
-          </select>
-        </div>
-        <div v-if="catalog.length" class="min-w-0 overflow-x-auto">
-          <table class="w-full text-left text-sm">
-            <thead class="bg-n-alpha-1">
-              <tr>
-                <th
-                  v-for="title in [
-                    tab === 'Números' ? 'Número e caixa' : 'Template e caixa',
-                    'Qualidade oficial da Meta',
-                    'Avaliação interna do JRC',
-                    'Status na Meta',
-                    'Disponibilidade',
-                    'Última consulta (Brasília)',
-                  ]"
-                  :key="title"
-                  class="p-3"
-                >
-                  {{ title }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="{ id, name, model } in tab === 'Templates'
-                  ? visibleModels
-                  : catalog.map(([key, box]) => ({
-                      id: key,
-                      name: box.phone,
-                      model: box.number,
-                    }))"
-                :key="id + '-' + name"
-                class="border-b border-n-weak"
-              >
-                <td class="p-3">
-                  <strong>{{ name }}</strong>
-                  <div>{{ data.inboxes[id] }}</div>
-                </td>
-                <td class="p-3">
-                  {{
-                    unavailable
-                      ? 'Sem conexão'
-                      : !data.catalog[id].fresh && model.color !== 'RED'
-                        ? 'Sem leitura recente'
-                        : model.color === 'UNKNOWN'
-                          ? 'Sem classificação'
-                          : rating(id, model)
-                  }}
-                </td>
-                <td class="p-3">
-                  <HealthAssessment
-                    v-if="
-                      assessmentDays === 1
-                        ? !unavailable && data.catalog[id].fresh
-                        : historyResult
-                    "
-                    :days="assessmentDays"
-                    :activity="
-                      assessmentDays === 1
-                        ? data.samples[id]?.[0]?.activity
-                        : historyResult.activity[id]
-                    "
-                    :model="tab === 'Templates' ? name : ''"
-                  />
-                  <span v-else>
-                    {{ historyMessage || 'Aguardando atualização' }}
-                  </span>
-                </td>
-                <td class="p-3">
-                  {{ unavailable ? '—' : statusLabel(model.status) }}
-                </td>
-                <td class="p-3">
-                  <strong
-                    v-if="!unavailable && model.internal_signal === 'RED'"
-                    class="block text-red-700"
-                  >
-                    {{ 'JRC · Pausa por recusa em 7 dias' }}
-                  </strong>
-                  <strong
-                    v-if="!unavailable && model.internal_signal === 'YELLOW'"
-                    class="block text-amber-700"
-                  >
-                    {{ 'JRC · Ritmo reduzido se o envio for permitido' }}
-                  </strong>
-                  <strong
-                    v-if="
-                      !unavailable &&
-                      model.availability?.startsWith(
-                        'Proteção de qualidade WhatsApp:'
-                      )
-                    "
-                    class="block text-red-700"
-                  >
-                    {{ 'Envio bloqueado pela configuração' }}
-                  </strong>
-                  <strong
-                    v-else-if="
-                      !unavailable &&
-                      model.availability?.includes(
-                        'em vermelho. Revise antes de retomar.'
-                      )
-                    "
-                    class="block text-red-700"
-                  >
-                    {{ 'Envio bloqueado por qualidade crítica' }}
-                  </strong>
-                  {{
-                    unavailable
-                      ? 'Sem confirmação recente'
-                      : explain(model.availability)
-                  }}
-                  <div v-if="!data.catalog[id].fresh">
-                    {{ 'Dados antigos ou indisponíveis' }}
-                  </div>
-                </td>
-                <td class="p-3">
-                  {{
-                    data.samples[id]?.[0]?.at
-                      ? date(data.samples[id][0].at)
-                      : 'Sem consulta'
-                  }}
-                  <div>
-                    {{ data.catalog[id].minutes }} {{ labelFor('MINUTES') }}
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="tab === 'Templates' && !visibleModels.length">
-            {{ 'Nenhum template encontrado.' }}
-          </p>
-        </div>
-      </template>
+      <HealthOverview
+        v-if="tab === 'Visão geral'"
+        :data="data"
+        :campaigns="campaigns"
+        :limits="activeRules(data.settings)"
+        :unavailable="unavailable"
+        @tab="switchTab"
+        @report="emit('report', $event)"
+        @blacklist="emit('blacklist')"
+        @action="(item, action) => emit('action', item, action)"
+      />
+      <HealthCatalog
+        v-if="isCatalog"
+        :key="tab"
+        :data="data"
+        :initial-box="initialBox"
+        :templates="tab === 'Templates'"
+        :unavailable="unavailable"
+        :disabled="busy || unavailable || changedElsewhere"
+        :days="assessmentDays"
+        :result="historyResult"
+        :message="historyMessage"
+        @period="assessmentDays = $event"
+        @refresh="loadActivity"
+        @recommend="recommend"
+        @tab="switchTab"
+        @blacklist="emit('blacklist')"
+        @models="switchTab('Templates', $event)"
+      />
       <HealthRecipients v-if="tab === 'Destinatários'" :campaigns="campaigns" />
-      <template v-if="tab === 'Histórico'">
-        <label>
-          {{ 'Número de envio' }}
-          <select v-model="historyBox">
-            <option value="">{{ 'Todos os números' }}</option>
-            <option v-for="(_, id) in data.samples" :key="id" :value="id">
-              {{ data.inboxes[id] || 'Caixa removida' }}
-            </option>
-          </select>
-        </label>
-        <div class="my-3 flex flex-wrap gap-2">
-          <button
-            v-for="n in [7, 15, 30]"
-            :key="n"
-            type="button"
-            :aria-pressed="days === n"
-            class="rounded-lg border px-3 py-2"
-            :class="days === n ? 'bg-emerald-700 text-white' : 'border-n-weak'"
-            @click="
-              days = n;
-              selected = {};
-              historyModel = {};
-            "
-          >
-            {{ n }} {{ dayLabel }}
-          </button>
-        </div>
-        <p v-if="!Object.keys(data.samples).length">{{ labelFor('EMPTY') }}</p>
-        <section
-          v-for="(history, id) in data.samples"
-          v-show="!historyBox || historyBox === id"
-          :key="id"
-          class="min-w-0 rounded-lg border border-n-weak p-3"
-        >
-          <strong>{{ data.inboxes[id] || 'Caixa removida' }}</strong>
-          <p v-if="!range(history).length">
-            {{ '⚪ Desconhecido · '
-            }}{{ history[0]?.reason || 'Sem consulta válida no período.' }}
-          </p>
-
-          <p
-            v-if="history[0]?.error && range(history).length"
-            class="text-amber-700"
-          >
-            {{ 'A última consulta falhou. Mostrando leituras anteriores.' }}
-            {{ history[0].reason }}
-          </p>
-          <p>{{ 'Qualidade oficial da Meta · Número' }}</p>
-          <p v-if="range(history).length" class="text-xs">
-            {{ '🟢 Saudável · 🟡 Atenção · 🔴 Crítico · ⚪ Sem classificação' }}
-          </p>
-          <p>
-            {{
-              'Cada faixa representa uma consulta, da mais antiga para a mais recente. Selecione uma faixa para ver os dados daquele horário.'
-            }}
-          </p>
-          <QualityTimeline
-            :history="range(history)"
-            :selected="picked(history, id)?.at"
-            @select="selected[id] = $event"
-          />
-          <select
-            v-model="selected[id]"
-            :aria-label="labelFor('NUMBER_HISTORY')"
-          >
-            <option :value="undefined">{{ labelFor('LATEST') }}</option>
-            <option
-              v-for="sample in range(history)"
-              :key="sample.at"
-              :value="sample.at"
-            >
-              {{ date(sample.at) }} · {{ color(sample, sample.number, true) }}
-            </option>
-          </select>
-          <div
-            v-for="sample in range(history).length ? [picked(history, id)] : []"
-            :key="sample.at"
-          >
-            <p>
-              {{ labelFor('NUMBER') }}
-              {{ color(sample, sample.number, true) }} ·
-              {{ statusLabel(sample.status) }} · {{ date(sample.at) }}
-              {{ labelFor('ZONE') }} · {{ labelFor('TIER') }}
-              {{ tierLabel(sample.tier) }}
-            </p>
-            <p
-              v-if="sample === history[0] && expired(sample)"
-              class="text-n-ruby-11"
-            >
-              {{ sample.reason || labelFor('ERROR') }}
-            </p>
-
-            <h3 class="mt-4 font-semibold">
-              {{ 'Avaliação interna do JRC · Número' }}
-            </h3>
-            <HealthAssessment expanded :activity="sample.activity" />
-            <div
-              v-if="historyNames(history).length"
-              class="mt-4 border-t border-n-weak pt-3"
-            >
-              <label>
-                {{ 'Histórico por template' }}
-                <select v-model="historyModel[id]">
-                  <option :value="undefined">
-                    {{ 'Todos os templates da leitura' }}
-                  </option>
-                  <option
-                    v-for="name in historyNames(history)"
-                    :key="name"
-                    :value="name"
-                  >
-                    {{ name }}
-                  </option>
-                </select>
-              </label>
-              <div v-if="historyModel[id]">
-                <strong>{{ 'Qualidade oficial da Meta · Template' }}</strong>
-                <QualityTimeline
-                  :history="range(history)"
-                  :model="historyModel[id]"
-                  :selected="sample.at"
-                  @select="selected[id] = $event"
-                />
-                <p v-if="!sample.templates?.[historyModel[id]]">
-                  {{
-                    'Template sem leitura neste horário. Selecione outra consulta.'
-                  }}
-                </p>
-                <h3 class="font-semibold">
-                  {{ 'Avaliação interna do JRC · Template' }}
-                </h3>
-                <HealthAssessment
-                  expanded
-                  :activity="sample.activity"
-                  :model="historyModel[id]"
-                />
-              </div>
-              <div
-                v-for="(score, name) in sample.templates"
-                v-show="!historyModel[id] || historyModel[id] === name"
-                :key="name"
-                class="my-2 flex flex-wrap justify-between gap-2 border-t border-n-weak pt-2"
-              >
-                <button
-                  type="button"
-                  class="text-n-blue-11"
-                  @click="historyModel[id] = name"
-                >
-                  {{ name }}
-                </button>
-                <span>
-                  {{ statusLabel(sample.details?.[name]?.category) }} ·
-                  {{ statusLabel(sample.details?.[name]?.status) }} ·
-                  {{
-                    score === 'UNKNOWN'
-                      ? '⚪ Sem classificação'
-                      : color(sample, score, true)
-                  }}
-                </span>
-              </div>
-            </div>
-            <details v-if="sample.activity">
-              <summary>{{ labelFor('ACTIVITY') }}</summary>
-              <p>
-                {{ labelFor('ACTIVE') }} ·
-                {{ sample.activity.active.join(', ') || '—' }}
-              </p>
-              <p>
-                {{ labelFor('REPEATED') }} · {{ sample.activity.repeated }} ·
-                {{ labelFor('WITHDRAWALS') }} ·
-                {{ sample.activity.withdrawals }}
-              </p>
-              <p
-                v-for="row in sample.activity.rows"
-                :key="row.campaign + row.template"
-              >
-                #{{ row.campaign }} · {{ row.template }} · {{ row.sent }}
-                {{ labelFor('SENT') }} ({{ row.hour }} {{ labelFor('HOUR') }}) ·
-                {{ row.delivered }} {{ labelFor('DELIVERED') }} ({{
-                  rate(row.delivered, row.sent)
-                }}) · {{ row.read }} {{ labelFor('READ') }} ({{
-                  rate(row.read, row.sent)
-                }}) · {{ row.replied }} {{ labelFor('REPLIED') }} ({{
-                  rate(row.replied, row.sent)
-                }}) · {{ row.failed }} {{ labelFor('FAILED') }}
-                <span v-for="(n, code) in row.errors" :key="code">
-                  · {{ code }} ({{ n }})
-                </span>
-              </p>
-              <p>
-                {{ labelFor('CAUTION') }}
-              </p>
-            </details>
-          </div>
-        </section>
-      </template>
+      <HealthHistory
+        v-if="tab === 'Histórico'"
+        :data="data"
+        :now="now"
+        :unavailable="unavailable"
+      />
       <fieldset
         v-if="tab === 'Configurações'"
         :disabled="busy || !!proposal || changedElsewhere"

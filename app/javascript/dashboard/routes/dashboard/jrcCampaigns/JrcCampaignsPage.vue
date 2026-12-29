@@ -420,7 +420,10 @@ onMounted(fetchData);
     class="relative h-full w-full shrink-0 overflow-y-auto bg-gradient-to-br from-n-teal-2/40 via-n-background to-n-background text-n-slate-12 p-4 lg:p-6"
   >
     <div v-if="!showWizard" class="w-full">
-      <div class="mb-5 flex flex-wrap items-center justify-between gap-4">
+      <div
+        v-if="activeTab !== 'health'"
+        class="mb-5 flex flex-wrap items-center justify-between gap-4"
+      >
         <div>
           <div class="flex items-center gap-2">
             <h1 class="text-2xl font-semibold text-n-slate-12">
@@ -472,6 +475,8 @@ onMounted(fetchData);
         v-show="activeTab === 'health'"
         :campaigns="campaigns"
         @update="health = $event"
+        @report="reportCampaign = $event"
+        @blacklist="activeTab = 'blacklist'"
         @action="runAction"
       />
       <template v-if="activeTab === 'dispatches'">
